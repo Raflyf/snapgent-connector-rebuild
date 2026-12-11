@@ -188,6 +188,7 @@ var ZSProvider: ZSProviderAPI = (() => {
   }
 
   // Walk the tree skipping the core's chip (and any extra excluded subtree).
+  const BLOCK_TAGS = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
   function textWithout(root: any, excludeSel?: string) {
     if (!root) return "";
     const skip = ".zs-chip" + (excludeSel ? ", " + excludeSel : "");
@@ -196,7 +197,12 @@ var ZSProvider: ZSProviderAPI = (() => {
       if (n.nodeType === 3) { t += n.nodeValue; return; }
       if (n.nodeType !== 1) return;
       if (n.matches && n.matches(skip)) return;
+      if (n.tagName === "BR") { t += "\n"; return; }
+      const before = t.length;
       for (const c of n.childNodes) walk(c);
+      if (BLOCK_TAGS.has(n.tagName) && t.length > before && !t.endsWith("\n")) {
+        t += "\n";
+      }
     };
     walk(root);
     return t;
@@ -277,10 +283,15 @@ var ZSProvider: ZSProviderAPI = (() => {
   }
 
   const chatIsEmpty = () => allItems().length === 0;
-  // A genuinely fresh chat: the /text/* route with the composer rendered and no
-  // turns. An existing conversation is /c/<id>, so it never gates.
+  const isFreshChatPath = () => {
+    const p = location.pathname;
+    if (/^\/(?:code|search|image|agent)(?:\/|$)/.test(p)) return false;
+    return p === "/" || /^\/(?:text|chat)(?:\/|$)/.test(p);
+  };
+  // A genuinely fresh chat: a fresh chat route with the composer rendered and
+  // no turns. An existing conversation is /c/<id>, so it never gates.
   const isFreshChat = () =>
-    chatIsEmpty() && /^\/text\//.test(location.pathname) && !!getEditor();
+    chatIsEmpty() && isFreshChatPath() && !!getEditor();
 
   // The whole composer the Start gate hides as one unit = the <form>.
   const composerFrame = () => {
@@ -593,17 +604,31 @@ var ZSProvider: ZSProviderAPI = (() => {
   // idle - the OTHER `hover:bg-*` classes always present don't match this
   // substring check). Detection fails CLOSED for safety only on a positive match.
   const UNSUPPORTED_MODES = [
-    { route: /^\/code\//, aria: "Code", label: "Build Apps", tip: "the <b>Code</b> button" },
-    { route: /^\/search\//, aria: "Search", label: "Web Search", tip: "the <b>Search</b> (globe) button" },
-    { route: /^\/image\//, aria: "Image", label: "Generate Image", tip: "the <b>Image</b> button" },
+    { route: /^\/code(?:\/|$)/, aria: "Code", label: "Build Apps", tip: "switch from <b>&lt;/&gt;</b> back to <b>Chat</b>" },
+    { route: /^\/search(?:\/|$)/, aria: "Search", label: "Web Search", tip: "the <b>Search</b> (globe) button" },
+    { route: /^\/image(?:\/|$)/, aria: "Image", label: "Generate Image", tip: "the <b>Image</b> button" },
   ];
   function activeUnsupportedMode() {
     for (const m of UNSUPPORTED_MODES) {
       if (m.route.test(location.pathname)) return m;
-      for (const b of document.querySelectorAll(`button[aria-label="${m.aria}"]`)) {
+      const scope = composerFrame() || document;
+      for (const b of scope.querySelectorAll(`button[aria-label="${m.aria}"], button[aria-label*="${m.label}" i]`)) {
         if (b.offsetParent === null) continue;
-        if (b.getAttribute("aria-pressed") === "true") return m;
-        if (/bg-surface-tertiary|bg-surface-raised-alt/.test(b.className)) return m;
+        if (
+          b.getAttribute("aria-pressed") === "true" ||
+          b.getAttribute("aria-checked") === "true" ||
+          b.getAttribute("data-state") === "on" ||
+          b.getAttribute("data-active") === "true" ||
+          /bg-surface-tertiary|bg-surface-raised-alt|text-interactive-active/.test(b.className)
+        ) return m;
+      }
+    }
+    // Detect Arena's split-screen Build Apps preview pane even before URL updates.
+    for (const h of document.querySelectorAll("h1, h2, h3, p")) {
+      if (h.offsetParent === null || h.closest("#zs-root") || h.closest(S.list)) continue;
+      const t = (h.textContent || "").trim();
+      if (t === "Ready to build" || t === "Start prompting to build your app" || t === "Preview will appear when agent is done working") {
+        return UNSUPPORTED_MODES[0];
       }
     }
     return null;
@@ -819,9 +844,9 @@ var ZSProvider: ZSProviderAPI = (() => {
     } catch {}
   }
 
-  // /text/* = a fresh chat with no conversation id yet Ã¢â€ â€™ "" (transient, never
-  // persisted as "started"). A real conversation is /c/<uuid>.
-  const conversationKey = () => (/^\/text\//.test(location.pathname) ? "" : location.pathname);
+  // /text/* or /chat/* or / = a fresh chat with no conversation id yet → "" (transient,
+  // never persisted as "started"). A real conversation is /c/<uuid>.
+  const conversationKey = () => (/^\/c\//.test(location.pathname) ? location.pathname : "");
 
   // Ã¢â€â‚¬Ã¢â€â‚¬ User-send interception Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   function installSendHooks(handlers) {

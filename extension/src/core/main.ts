@@ -2477,9 +2477,24 @@
     workspaceSkills = [];
     try {
       const tools = activeTools();
+      const listTool = tools.find((t) => bareToolName(t.name) === "list_dir");
       const findTool = tools.find((t) => bareToolName(t.name) === "find_files");
       const readTool = tools.find((t) => bareToolName(t.name) === "read_file");
       if (!findTool || !readTool) return;
+      if (listTool) {
+        const rootList = await bg({ type: "call_tool", name: listTool.name,
+          arguments: { path: "." }, timeout: 5000 });
+        if (rootList && rootList.ok && rootList.text) {
+          try {
+            const entries = JSON.parse(rootList.text);
+            if (Array.isArray(entries) && !entries.some((e) => e && e.name === ".snapgent")) {
+              allSkills = [];
+              workspaceSkills = [];
+              return;
+            }
+          } catch {}
+        }
+      }
       const found = await bg({ type: "call_tool", name: findTool.name,
         arguments: { path: ".snapgent/skills", pattern: "**/SKILL.md" }, timeout: 5000 });
       if (!found || !found.ok || !found.text) return;
