@@ -168,11 +168,15 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
         return None;
     }
 
+    if let Some(folder) = detect_active_ide_workspace() {
+        return Some(folder);
+    }
+    None
+}
+
+fn detect_active_ide_workspace() -> Option<PathBuf> {
     #[cfg(windows)]
-    let (active_products, active_jetbrains): (
-        Option<HashSet<&'static str>>,
-        Option<Vec<&'static str>>,
-    ) = {
+    let (procs, active_products, active_jetbrains) = {
         let procs = running_process_names()?;
         let mut matched = HashSet::new();
         for &(proc_name, products) in WIN_PRODUCT_PROCESSES {
@@ -189,43 +193,53 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
         if matched.is_empty() && jb_prefixes.is_empty() {
             return None;
         }
-        (Some(matched), Some(jb_prefixes))
+        (Some(procs), Some(matched), Some(jb_prefixes))
     };
 
     #[cfg(not(windows))]
-    let (active_products, active_jetbrains): (
+    let (procs, active_products, active_jetbrains): (
+        Option<HashSet<String>>,
         Option<HashSet<&'static str>>,
         Option<Vec<&'static str>>,
-    ) = (None, None);
+    ) = (None, None, None);
 
-    let mut paths: Vec<(std::time::SystemTime, PathBuf)> = storage_paths()
-        .into_iter()
-        .filter(|p| match &active_products {
-            Some(allowed) => product_name_from_storage(p)
-                .map(|name| allowed.contains(name))
+    enum CandidateSource {
+        StorageJson(PathBuf),
+        AntigravityHub(PathBuf, PathBuf),
+        JetBrainsXml(PathBuf),
+    }
+
+    let mut ranked: Vec<(std::time::SystemTime, CandidateSource)> = Vec::new();
+
+    let antigravity_running = match &procs {
+        Some(p) => p.contains("antigravity.exe") || p.contains("antigravity ide.exe"),
+        None => true,
+    };
+    if antigravity_running
+        && let Some((app_storage, proto_path)) = antigravity_hub_paths()
+        && let Ok(meta) = fs::metadata(&app_storage)
+        && meta.is_file()
+        && proto_path.is_file()
+    {
+        let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        ranked.push((mtime, CandidateSource::AntigravityHub(app_storage, proto_path)));
+    }
+
+    for p in storage_paths() {
+        let allowed = match &active_products {
+            Some(set) => product_name_from_storage(&p)
+                .map(|name| set.contains(name))
                 .unwrap_or(false),
             None => true,
-        })
-        .filter_map(|p| {
-            let meta = fs::metadata(&p).ok()?;
-            if !meta.is_file() {
-                return None;
-            }
+        };
+        if !allowed {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&p)
+            && meta.is_file()
+        {
             let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            Some((mtime, p))
-        })
-        .collect();
-    paths.sort_by(|a, b| b.0.cmp(&a.0));
-
-    for (_, storage_path) in paths {
-        let Ok(raw) = fs::read_to_string(&storage_path) else {
-            continue;
-        };
-        let Ok(data) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        if let Some(folder) = extract_folder_from_storage(&data) {
-            return Some(folder);
+            ranked.push((mtime, CandidateSource::StorageJson(p)));
         }
     }
 
@@ -236,15 +250,194 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
     if check_jetbrains {
         let prefixes = active_jetbrains.as_deref().unwrap_or(&[]);
         for xml_path in jetbrains_recent_projects_paths(prefixes) {
-            let Ok(raw) = fs::read_to_string(&xml_path) else {
-                continue;
-            };
-            if let Some(folder) = extract_jetbrains_project_from_xml(&raw) {
-                return Some(folder);
+            if let Ok(meta) = fs::metadata(&xml_path)
+                && meta.is_file()
+            {
+                let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                ranked.push((mtime, CandidateSource::JetBrainsXml(xml_path)));
             }
         }
     }
 
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+
+    for (_, src) in ranked {
+        match src {
+            CandidateSource::AntigravityHub(app_storage, proto_path) => {
+                if let Ok(raw_json) = fs::read_to_string(&app_storage)
+                    && let Ok(data) = serde_json::from_str::<Value>(&raw_json)
+                    && let Ok(proto) = fs::read(&proto_path)
+                    && let Some(folder) = extract_antigravity_workspace_from_proto(&data, &proto)
+                {
+                    return Some(folder);
+                }
+            }
+            CandidateSource::StorageJson(p) => {
+                if let Ok(raw) = fs::read_to_string(&p)
+                    && let Ok(data) = serde_json::from_str::<Value>(&raw)
+                    && let Some(folder) = extract_folder_from_storage(&data)
+                {
+                    return Some(folder);
+                }
+            }
+            CandidateSource::JetBrainsXml(xml_path) => {
+                if let Ok(raw) = fs::read_to_string(&xml_path)
+                    && let Some(folder) = extract_jetbrains_project_from_xml(&raw)
+                {
+                    return Some(folder);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn antigravity_hub_paths() -> Option<(PathBuf, PathBuf)> {
+    let home = user_home_dir()?;
+    let proto_path = home
+        .join(".gemini")
+        .join("antigravity")
+        .join("agyhub_summaries_proto.pb");
+
+    #[cfg(windows)]
+    let app_storage = PathBuf::from(env::var("APPDATA").ok()?)
+        .join("Antigravity")
+        .join("app_storage.json");
+    #[cfg(target_os = "macos")]
+    let app_storage = home
+        .join("Library")
+        .join("Application Support")
+        .join("Antigravity")
+        .join("app_storage.json");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let app_storage = env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| home.join(".config"))
+        .join("Antigravity")
+        .join("app_storage.json");
+
+    Some((app_storage, proto_path))
+}
+
+fn collect_antigravity_project_ids(app_storage: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut push_id = |s: &str| {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+            ids.push(trimmed.to_string());
+        }
+    };
+    if let Some(last) = app_storage
+        .get("new-convo-last-selected-project")
+        .and_then(Value::as_str)
+    {
+        push_id(last);
+    }
+    if let Some(order_raw) = app_storage.get("projectsOrder").and_then(Value::as_str)
+        && let Ok(arr) = serde_json::from_str::<Vec<String>>(order_raw)
+    {
+        for id in arr {
+            push_id(&id);
+        }
+    }
+    if let Some(created) = app_storage
+        .get("lastCreatedProjectId")
+        .and_then(Value::as_str)
+    {
+        push_id(created);
+    }
+    ids
+}
+
+fn extract_proto_len_prefixed_uri(bytes: &[u8], file_pos: usize) -> Option<String> {
+    let mut candidates = Vec::new();
+    if file_pos >= 1 {
+        let b0 = bytes[file_pos - 1];
+        if (8..0x80).contains(&b0) {
+            candidates.push(b0 as usize);
+        }
+    }
+    if file_pos >= 2 {
+        let b0 = bytes[file_pos - 2];
+        let b1 = bytes[file_pos - 1];
+        if (b0 & 0x80) != 0 && b1 < 0x80 {
+            let len = ((b0 & 0x7f) as usize) | ((b1 as usize) << 7);
+            if len >= 8 {
+                candidates.push(len);
+            }
+        }
+    }
+    for len in candidates {
+        if file_pos + len <= bytes.len() {
+            let slice = &bytes[file_pos..file_pos + len];
+            if !slice.iter().any(|&b| b < 0x20)
+                && let Ok(uri) = std::str::from_utf8(slice)
+            {
+                return Some(uri.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn extract_antigravity_workspace_from_proto(app_storage: &Value, proto: &[u8]) -> Option<PathBuf> {
+    let ids = collect_antigravity_project_ids(app_storage);
+    const PREFIX: &[u8] = b"file:///";
+
+    for id in ids {
+        let needle = id.as_bytes();
+        let mut search_from = 0;
+        while let Some(rel) = proto[search_from..].windows(needle.len()).position(|w| w == needle) {
+            let idx = search_from + rel;
+            search_from = idx + needle.len();
+
+            // Check immediately preceding region first (summary records encode URI right before project_id),
+            // then look shortly after idx.
+            let pre_start = idx.saturating_sub(256);
+            let mut uris = Vec::new();
+            let mut scan = pre_start;
+            while scan + PREFIX.len() <= idx {
+                if let Some(rel_p) = proto[scan..idx].windows(PREFIX.len()).position(|w| w == PREFIX) {
+                    let abs_p = scan + rel_p;
+                    if let Some(uri) = extract_proto_len_prefixed_uri(proto, abs_p) {
+                        uris.push(uri);
+                    }
+                    scan = abs_p + PREFIX.len();
+                } else {
+                    break;
+                }
+            }
+            // Prefer the URI closest to idx when scanning backwards.
+            uris.reverse();
+
+            let post_end = (idx + needle.len() + 384).min(proto.len());
+            let mut post_scan = idx + needle.len();
+            while post_scan + PREFIX.len() <= post_end {
+                if let Some(rel_p) = proto[post_scan..post_end]
+                    .windows(PREFIX.len())
+                    .position(|w| w == PREFIX)
+                {
+                    let abs_p = post_scan + rel_p;
+                    if let Some(uri) = extract_proto_len_prefixed_uri(proto, abs_p) {
+                        uris.push(uri);
+                    }
+                    post_scan = abs_p + PREFIX.len();
+                } else {
+                    break;
+                }
+            }
+
+            for uri in uris {
+                if let Some(path) = file_uri_to_path(&uri)
+                    && let Some(canon) = canonical_clean(&path)
+                    && canon.is_dir()
+                {
+                    return Some(canon);
+                }
+            }
+        }
+    }
     None
 }
 
@@ -672,6 +865,39 @@ mod tests {
         assert_eq!(
             extract_jetbrains_project_with_home(&closed_only, Some(&root)),
             Some(newer_closed)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_antigravity_workspace_decodes_length_prefixed_proto_uri() {
+        let root = temp_dir("antigravity");
+        let proj = root.join("my_project");
+        fs::create_dir_all(&proj).unwrap();
+
+        let s = proj.to_string_lossy().replace('\\', "/");
+        let uri = if s.starts_with('/') {
+            format!("file://{s}")
+        } else {
+            format!("file:///{s}")
+        };
+        let uri_bytes = uri.as_bytes();
+        assert!(uri_bytes.len() < 128);
+
+        let mut proto = Vec::new();
+        proto.push(0x3a);
+        proto.push(uri_bytes.len() as u8);
+        proto.extend_from_slice(uri_bytes);
+        proto.extend_from_slice(b"\x92\x01$df4740ed-645b-44ca-8136-a2237e0df1e2\xb0\x01");
+
+        let app_storage = json!({
+            "new-convo-last-selected-project": "df4740ed-645b-44ca-8136-a2237e0df1e2",
+            "projectsOrder": "[\"df4740ed-645b-44ca-8136-a2237e0df1e2\"]"
+        });
+
+        assert_eq!(
+            extract_antigravity_workspace_from_proto(&app_storage, &proto),
+            Some(proj)
         );
         let _ = fs::remove_dir_all(&root);
     }
