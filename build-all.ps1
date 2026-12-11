@@ -6,8 +6,22 @@ cargo build --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
-Copy-Item (Join-Path $targetDir "release\bridge.exe") (Join-Path $PSScriptRoot "bridge.exe") -Force
-Copy-Item (Join-Path $targetDir "release\vscode_mcp.exe") (Join-Path $PSScriptRoot "vscode_mcp.exe") -Force
+$destBridge = Join-Path $PSScriptRoot "bridge.exe"
+$destVscode = Join-Path $PSScriptRoot "vscode_mcp.exe"
+
+foreach ($exePath in @($destBridge, $destVscode)) {
+    $procName = [System.IO.Path]::GetFileNameWithoutExtension($exePath)
+    Get-Process -Name $procName -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and ($_.Path -ieq $exePath)
+    } | ForEach-Object {
+        Write-Host "Stopping running $($_.ProcessName).exe (pid $($_.Id)) before copying..."
+        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        $_.WaitForExit(3000) | Out-Null
+    }
+}
+
+Copy-Item (Join-Path $targetDir "release\bridge.exe") $destBridge -Force
+Copy-Item (Join-Path $targetDir "release\vscode_mcp.exe") $destVscode -Force
 
 Write-Host "[2/3] Checking extension dependencies, running tests, and building extension/dist..."
 Push-Location (Join-Path $PSScriptRoot "extension")
