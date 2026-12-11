@@ -123,15 +123,41 @@ var ZSCamouflage: Record<string, any> = (() => {
     return !!item.querySelector(".zs-hidden-part");
   }
 
+  function findAlignedReplyRect(item, hostLeft) {
+    const selectors = [
+      ".markdown > p",
+      ".markdown",
+      "model-thoughts > *",
+      "model-thoughts",
+      ".presented-response-container",
+      ".response-container-content",
+      "message-content > *",
+      "message-content",
+    ];
+    for (const sel of selectors) {
+      for (const el of item.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 80 && r.left > hostLeft + 8) return r;
+      }
+    }
+    const peerUser =
+      (item.parentElement && item.parentElement.querySelector("user-query")) ||
+      document.querySelector("user-query");
+    if (peerUser) {
+      const r = peerUser.getBoundingClientRect();
+      if (r.width > 80 && r.left > hostLeft + 8) return r;
+    }
+    return null;
+  }
+
   function alignChip(item, chip, whole) {
     if (!chip) return;
     if (P.chipAlignToReply && !whole && P.isAssistantItem && P.isAssistantItem(item)) {
-      const replyEl = item.querySelector("message-content");
       const hostEl = chip.parentElement;
-      if (replyEl && hostEl) {
-        const rr = replyEl.getBoundingClientRect();
+      if (hostEl) {
         const hr = hostEl.getBoundingClientRect();
-        if (rr.width > 80 && hr.width > 80) {
+        const rr = hr.width > 80 ? findAlignedReplyRect(item, hr.left) : null;
+        if (rr) {
           const dx = Math.max(0, Math.round(rr.left - hr.left));
           const maxW = Math.round(rr.width) + "px";
           const ml = dx + "px";
@@ -794,6 +820,8 @@ var ZSCamouflage: Record<string, any> = (() => {
             });
           }
           this.toolBox(item, nm, phase, detail, false, chipBody, cat);
+        } else if (chipNow) {
+          alignChip(item, chipNow, false);
         }
         return;
       }

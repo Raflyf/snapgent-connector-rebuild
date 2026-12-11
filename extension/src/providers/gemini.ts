@@ -76,6 +76,7 @@ var ZSProvider: ZSProviderAPI = (() => {
   // prefix broke the core's anchored matching (e.g. /^Output of '/), so ALL
   // text extraction walks the tree and skips those (and any excluded) subtrees.
   const SR_HIDDEN = ".cdk-visually-hidden, [class*='screen-reader']";
+  const BLOCK_TAGS = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
   function textWithout(root: any, excludeSel?: string) {
     if (!root) return "";
     const skip = SR_HIDDEN + (excludeSel ? ", " + excludeSel : "");
@@ -84,7 +85,12 @@ var ZSProvider: ZSProviderAPI = (() => {
       if (n.nodeType === 3) { t += n.nodeValue; return; }
       if (n.nodeType !== 1) return;
       if (n.matches && n.matches(skip)) return;
+      if (n.tagName === "BR") { t += "\n"; return; }
+      const before = t.length;
       for (const c of n.childNodes) walk(c);
+      if (BLOCK_TAGS.has(n.tagName) && t.length > before && !t.endsWith("\n")) {
+        t += "\n";
+      }
     };
     walk(root);
     return t;

@@ -198,7 +198,7 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
         Option<Vec<&'static str>>,
     ) = (None, None);
 
-    let paths: Vec<PathBuf> = storage_paths()
+    let mut paths: Vec<(std::time::SystemTime, PathBuf)> = storage_paths()
         .into_iter()
         .filter(|p| match &active_products {
             Some(allowed) => product_name_from_storage(p)
@@ -206,12 +206,18 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
                 .unwrap_or(false),
             None => true,
         })
+        .filter_map(|p| {
+            let meta = fs::metadata(&p).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((mtime, p))
+        })
         .collect();
+    paths.sort_by(|a, b| b.0.cmp(&a.0));
 
-    for storage_path in paths {
-        if !storage_path.is_file() {
-            continue;
-        }
+    for (_, storage_path) in paths {
         let Ok(raw) = fs::read_to_string(&storage_path) else {
             continue;
         };
