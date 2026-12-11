@@ -20,7 +20,7 @@ var ZSOverlay: Record<string, any> = (() => {
     } = ctx;
     let root, bar, stateEl, actionBtn, stopBtn, targetSelect, switchBtn, menuEl, unstableEl, hideBtn, dotBtn;
     let hudHidden = false; // collapsed status card → round blue button (persisted)
-    let targetBtn, targetMenuEl;
+    let targetBtn, targetNameEl, targetMenuEl;
     let cover, coverRaf, barRaf;
     let openMenuFn = null; // set by build(); lets the popup force the panel open via runtime message
     let bridgeOk = false, workspaceReady = false, workspaceProbePending = false, workspaceProbeAt = 0;
@@ -35,19 +35,30 @@ var ZSOverlay: Record<string, any> = (() => {
       const menuWidth = Math.min(menuEl.offsetWidth || 274, viewportWidth - 16);
       const left = Math.max(8, Math.min(anchor.right - menuWidth, viewportWidth - menuWidth - 8));
       const spaceAbove = anchor.top - 16;
+      const leftPx = `${Math.round(left)}px`;
       if (spaceAbove >= 180 || spaceAbove >= viewportHeight - anchor.bottom - 16) {
-        menuEl.style.left = `${Math.round(left)}px`;
+        const bottomPx = `${Math.round(viewportHeight - anchor.top + 6)}px`;
+        const maxHPx = `${Math.max(100, Math.min(spaceAbove, viewportHeight - 16))}px`;
+        const posKey = `up|${leftPx}|${bottomPx}|${maxHPx}`;
+        if (menuEl.dataset.posKey === posKey) return;
+        menuEl.dataset.posKey = posKey;
+        menuEl.style.left = leftPx;
         menuEl.style.right = "auto";
         menuEl.style.top = "auto";
-        menuEl.style.bottom = `${Math.round(viewportHeight - anchor.top + 6)}px`;
-        menuEl.style.maxHeight = `${Math.max(100, Math.min(spaceAbove, viewportHeight - 16))}px`;
+        menuEl.style.bottom = bottomPx;
+        menuEl.style.maxHeight = maxHPx;
       } else {
         const top = Math.min(viewportHeight - 108, anchor.bottom + 6);
-        menuEl.style.left = `${Math.round(left)}px`;
+        const topPx = `${Math.round(top)}px`;
+        const maxHPx = `${Math.max(100, viewportHeight - top - 8)}px`;
+        const posKey = `dn|${leftPx}|${topPx}|${maxHPx}`;
+        if (menuEl.dataset.posKey === posKey) return;
+        menuEl.dataset.posKey = posKey;
+        menuEl.style.left = leftPx;
         menuEl.style.right = "auto";
-        menuEl.style.top = `${Math.round(top)}px`;
+        menuEl.style.top = topPx;
         menuEl.style.bottom = "auto";
-        menuEl.style.maxHeight = `${Math.max(100, viewportHeight - top - 8)}px`;
+        menuEl.style.maxHeight = maxHPx;
       }
     }
 
@@ -69,8 +80,7 @@ var ZSOverlay: Record<string, any> = (() => {
               <option value="vscode">VS Code</option>
               <option value="roblox">Roblox Studio</option>
             </select>
-            <button id="zs-target-btn" type="button" aria-haspopup="listbox" aria-label="Choose MCP target"><svg class="zs-ctl-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/></svg><span id="zs-target-name">VS Code</span></button>
-            <svg class="zs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            <button id="zs-target-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose MCP target"><svg class="zs-ctl-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/></svg><span id="zs-target-name">VS Code</span><svg class="zs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
           </div>
           <button id="zs-switch" type="button" aria-label="Switch AI and options" title="Switch AI and options"><svg class="zs-ctl-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span id="zs-switch-name"></span><svg class="zs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>
           <button id="zs-bar-hide" type="button" aria-label="Minimize status bar" title="Minimize status bar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 15 12 9 18 15"/></svg></button>
@@ -87,6 +97,7 @@ var ZSOverlay: Record<string, any> = (() => {
       stopBtn = root.querySelector("#zs-stop");
       targetSelect = root.querySelector("#zs-target");
       targetBtn = root.querySelector("#zs-target-btn");
+      targetNameEl = root.querySelector("#zs-target-name");
       targetMenuEl = root.querySelector("#zs-target-menu");
       switchBtn = root.querySelector("#zs-switch");
       hideBtn = root.querySelector("#zs-bar-hide");
@@ -165,19 +176,43 @@ var ZSOverlay: Record<string, any> = (() => {
         positionTargetMenu();
         requestAnimationFrame(targetTick);
       };
-      targetBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (menuEl) menuEl.hidden = true;
-        targetMenuEl.hidden = !targetMenuEl.hidden;
-        if (!targetMenuEl.hidden) {
+      const setTargetMenuOpen = (open) => {
+        targetMenuEl.hidden = !open;
+        if (targetBtn) targetBtn.setAttribute("aria-expanded", String(open));
+        if (open) {
+          targetMenuEl.dataset.posKey = "";
           renderTargetMenu();
           positionTargetMenu();
           requestAnimationFrame(targetTick);
         }
+      };
+      // Stop host page pointerdown/mousedown listeners (e.g. Radix/modal focus traps)
+      // from stealing focus or swallowing clicks inside our dropdown.
+      for (const evName of ["pointerdown", "mousedown"]) {
+        targetMenuEl.addEventListener(evName, (e) => e.stopPropagation());
+      }
+      targetMenuEl.addEventListener("click", (e) => {
+        const opt = e.target && e.target.closest ? e.target.closest(".zs-target-opt") : null;
+        if (!opt) return;
+        e.stopPropagation();
+        setTargetMenuOpen(false);
+        const nextId = opt.dataset.id;
+        if (!nextId || nextId === getSelectedTargetId()) {
+          setTarget(getSelectedTargetId());
+          renderBar();
+          return;
+        }
+        targetSelect.value = nextId;
+        targetSelect.dispatchEvent(new Event("change"));
+      });
+      targetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (menuEl) menuEl.hidden = true;
+        setTargetMenuOpen(targetMenuEl.hidden);
       });
       document.addEventListener("click", (e) => {
         if (targetMenuEl.hidden) return;
-        if (!targetMenuEl.contains(e.target) && !targetBtn.contains(e.target)) targetMenuEl.hidden = true;
+        if (!targetMenuEl.contains(e.target) && !targetBtn.contains(e.target)) setTargetMenuOpen(false);
       }, true);
       bar.classList.add(`zs-prov-${P.id}`); // lets CSS tune per-site (e.g. font)
       // Provider hook on <html> so overlay.css can tune site-specific CHIP layout
@@ -200,9 +235,13 @@ var ZSOverlay: Record<string, any> = (() => {
       buildMenu();
       // Both bar controls open the same panel; the heart lands on the Support
       // section (last), the model button opens at the top with Switch AI.
+      for (const evName of ["pointerdown", "mousedown"]) {
+        menuEl.addEventListener(evName, (e) => e.stopPropagation());
+      }
       const toggleMenu = (toSupport) => {
         menuEl.hidden = !menuEl.hidden;
         if (!menuEl.hidden) {
+          menuEl.dataset.posKey = "";
           // Rebuild on every open, not just once at page load: the initial
           // buildMenu() call runs before the bridge status (server list/health)
           // has arrived, so the very first render always shows an empty/stale
@@ -221,7 +260,7 @@ var ZSOverlay: Record<string, any> = (() => {
           });
         }
       };
-      switchBtn.addEventListener("click", (e) => { e.stopPropagation(); if (targetMenuEl) targetMenuEl.hidden = true; toggleMenu(false); });
+      switchBtn.addEventListener("click", (e) => { e.stopPropagation(); setTargetMenuOpen(false); toggleMenu(false); });
       openMenuFn = (toSupport) => { if (menuEl.hidden) toggleMenu(toSupport); };
       document.addEventListener("click", (e) => {
         if (menuEl.hidden) return;
@@ -334,7 +373,7 @@ var ZSOverlay: Record<string, any> = (() => {
         targetSelect.value = id;
         targetSelect.disabled = false; // never locked: the user may switch MCP target at any time
       }
-      const nameEl = root && root.querySelector("#zs-target-name");
+      const nameEl = targetNameEl || (bar && bar.querySelector("#zs-target-name")) || (root && root.querySelector("#zs-target-name"));
       if (nameEl) nameEl.textContent = targetName;
       if (targetMenuEl && !targetMenuEl.hidden) renderTargetMenu();
     }
@@ -355,17 +394,6 @@ var ZSOverlay: Record<string, any> = (() => {
       }).join("");
       targetMenuEl.innerHTML =
         `<section class="zs-menu-sec"><div class="zs-sec-label"><span>MCP target</span></div>${rows}</section>`;
-      targetMenuEl.querySelectorAll(".zs-target-opt").forEach((b) =>
-        b.addEventListener("click", () => {
-          targetMenuEl.hidden = true;
-          if (b.dataset.id === getSelectedTargetId()) {
-            setTarget(getSelectedTargetId());
-            renderBar();
-            return;
-          }
-          targetSelect.value = b.dataset.id;
-          targetSelect.dispatchEvent(new Event("change"));
-        }));
     }
 
     function positionTargetMenu() {
@@ -374,19 +402,31 @@ var ZSOverlay: Record<string, any> = (() => {
       const vw = document.documentElement.clientWidth || window.innerWidth;
       const vh = document.documentElement.clientHeight || window.innerHeight;
       const w = Math.min(targetMenuEl.offsetWidth || 220, vw - 16);
-      const left = Math.max(8, Math.min(a.left, vw - w - 8));
+      const leftPx = `${Math.round(Math.max(8, Math.min(a.left, vw - w - 8)))}px`;
       const spaceAbove = a.top - 16;
-      targetMenuEl.style.left = `${Math.round(left)}px`;
-      targetMenuEl.style.right = "auto";
       if (spaceAbove >= 160 || spaceAbove >= vh - a.bottom - 16) {
+        const bottomPx = `${Math.round(vh - a.top + 6)}px`;
+        const maxHPx = `${Math.max(100, Math.min(spaceAbove, vh - 16))}px`;
+        const posKey = `up|${leftPx}|${bottomPx}|${maxHPx}`;
+        if (targetMenuEl.dataset.posKey === posKey) return;
+        targetMenuEl.dataset.posKey = posKey;
+        targetMenuEl.style.left = leftPx;
+        targetMenuEl.style.right = "auto";
         targetMenuEl.style.top = "auto";
-        targetMenuEl.style.bottom = `${Math.round(vh - a.top + 6)}px`;
-        targetMenuEl.style.maxHeight = `${Math.max(100, Math.min(spaceAbove, vh - 16))}px`;
+        targetMenuEl.style.bottom = bottomPx;
+        targetMenuEl.style.maxHeight = maxHPx;
       } else {
         const top = Math.min(vh - 108, a.bottom + 6);
-        targetMenuEl.style.top = `${Math.round(top)}px`;
+        const topPx = `${Math.round(top)}px`;
+        const maxHPx = `${Math.max(100, vh - top - 8)}px`;
+        const posKey = `dn|${leftPx}|${topPx}|${maxHPx}`;
+        if (targetMenuEl.dataset.posKey === posKey) return;
+        targetMenuEl.dataset.posKey = posKey;
+        targetMenuEl.style.left = leftPx;
+        targetMenuEl.style.right = "auto";
+        targetMenuEl.style.top = topPx;
         targetMenuEl.style.bottom = "auto";
-        targetMenuEl.style.maxHeight = `${Math.max(100, vh - top - 8)}px`;
+        targetMenuEl.style.maxHeight = maxHPx;
       }
     }
     // ── The "more" menu (⋯) ─────────────────────────────────────────────────
@@ -1291,7 +1331,7 @@ var ZSOverlay: Record<string, any> = (() => {
         if (!fr.width) return false;
         const band = { left: fr.left, right: fr.right, top: fr.top - 56, bottom: fr.top + 44 };
         for (const el of document.querySelectorAll(POPUP_SEL)) {
-          if (root && root.contains(el)) continue;
+          if ((root && root.contains(el)) || (bar && bar.contains(el))) continue;
           if (el.contains(f) || f.contains(el) || (bar && el.contains(bar))) continue;
           const r = el.getBoundingClientRect();
           if (r.width < 60 || r.height < 40) continue;
