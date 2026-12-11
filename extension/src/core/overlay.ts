@@ -1271,6 +1271,39 @@ var ZSOverlay: Record<string, any> = (() => {
       dotBtn.style.top = top + "px";
     }
 
+    // Host popups (model pickers, menus, dialogs, popovers) that open over the
+    // composer band must not sit under our max-z-index bar. Checked ~7x/sec and
+    // only against the band the bar occupies, so persistent sidebars never match.
+    const POPUP_SEL = '[role="menu"],[role="listbox"],[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog[open],[data-radix-popper-content-wrapper],[data-radix-menu-content],[data-state="open"][role],[class*="popover" i],[class*="popup" i][class*="menu" i],[class*="dropdown" i][class*="menu" i],[class*="Modal_"]';
+    let popupCheckAt = 0;
+    let popupCover = false;
+    function hostPopupOverBar() {
+      const now = Date.now();
+      if (now - popupCheckAt < 140) return popupCover;
+      popupCheckAt = now;
+      popupCover = false;
+      try {
+        const f = (P.composerFrame && P.composerFrame()) || (P.getEditor && P.getEditor());
+        if (!f) return false;
+        const fr = f.getBoundingClientRect();
+        if (!fr.width) return false;
+        const band = { left: fr.left, right: fr.right, top: fr.top - 56, bottom: fr.top + 44 };
+        for (const el of document.querySelectorAll(POPUP_SEL)) {
+          if (root && root.contains(el)) continue;
+          if (el.contains(f) || f.contains(el) || (bar && el.contains(bar))) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 60 || r.height < 40) continue;
+          const cs = getComputedStyle(el);
+          if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") continue;
+          if (r.left < band.right && r.right > band.left && r.top < band.bottom && r.bottom > band.top) {
+            popupCover = true;
+            break;
+          }
+        }
+      } catch {}
+      return popupCover;
+    }
+
     function placeBar() {
       barRaf = requestAnimationFrame(placeBar);
       if (!bar) return;
@@ -1317,11 +1350,13 @@ var ZSOverlay: Record<string, any> = (() => {
       // reappears on the next frame once the overlay clears.
       if (
         (P.captchaPresent && P.captchaPresent()) ||
-        (P.overlayBlocking && P.overlayBlocking())
+        (P.overlayBlocking && P.overlayBlocking()) ||
+        hostPopupOverBar()
       ) {
         bar.style.display = "none";
         clearAnchorPad();
         if (menuEl) menuEl.hidden = true;
+        if (targetMenuEl) targetMenuEl.hidden = true;
         return;
       }
 
