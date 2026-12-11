@@ -1,5 +1,8 @@
 # snapgentV4 (Rust + TypeScript Rebuild)
 
+[![CI](https://github.com/Raflyf/snapgent-connector-rebuild/actions/workflows/ci.yml/badge.svg)](https://github.com/Raflyf/snapgent-connector-rebuild/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
+
 Native Rust and TypeScript rebuild of [herdodp/snapgent-connector](https://github.com/herdodp/snapgent-connector), replacing the Python and Electron runtime with standalone native binaries and a typed Manifest V3 browser extension.
 
 ## Architecture
