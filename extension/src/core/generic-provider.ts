@@ -284,6 +284,16 @@ var ZSGenericProvider: Record<string, any> = (() => {
       return false;
     }
 
+    const modalSel = '[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog[open],[class*="Modal_"],[class*="modal-overlay" i],[class*="ModalOverlay"]' + (cfg.modal ? "," + cfg.modal : "");
+    function overlayBlocking() {
+      for (const el of document.querySelectorAll(modalSel)) {
+        if (!excluded(el) || el.contains(getEditor())) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 120 && r.height > 80 && r.top < innerHeight && r.bottom > 0) return true;
+      }
+      return false;
+    }
+
     function scanError() {
       for (const el of document.querySelectorAll(S.errors)) {
         if (!visible(el) || !excluded(el) || el.closest(`${S.user},${S.assistant}`)) continue;
@@ -367,7 +377,7 @@ var ZSGenericProvider: Record<string, any> = (() => {
       getEditor, editorText, chatIsEmpty, isFreshChat, composerFrame, barAnchor,
       setInputLock, typeAndSend, stopGeneration,
       isGenerating, isBusyNow, isHardGenerating,
-      enforceComposer, ensureComposerReady, captchaPresent,
+      enforceComposer, ensureComposerReady, captchaPresent, overlayBlocking,
       turnHalted, findContinueBtn, clickContinueBtn,
       scanError, isTooLongMsg, isBusyMsg,
       attachImages: () => false,
