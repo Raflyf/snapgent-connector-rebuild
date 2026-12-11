@@ -19,6 +19,16 @@ const SUPPORTED_HOSTS: readonly string[] = [
   "ptero.pro",
   "grok.com",
   "chat.mistral.ai",
+  "www.perplexity.ai",
+  "perplexity.ai",
+  "copilot.microsoft.com",
+  "copilot.com",
+  "poe.com",
+  "duck.ai",
+  "huggingface.co",
+  "openrouter.ai",
+  "aistudio.google.com",
+  "t3.chat",
 ];
 
 const DEFAULT_AI_URL = "https://gemini.google.com/app";

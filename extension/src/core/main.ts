@@ -96,6 +96,14 @@
     { name: "Ptero", url: "https://ptero.pro/" },
     { name: "Grok", url: "https://grok.com/" },
     { name: "Mistral", url: "https://chat.mistral.ai/code" },
+    { name: "Perplexity", url: "https://www.perplexity.ai/" },
+    { name: "Copilot", url: "https://copilot.microsoft.com/" },
+    { name: "Poe", url: "https://poe.com/" },
+    { name: "Duck.ai", url: "https://duck.ai/" },
+    { name: "HuggingChat", url: "https://huggingface.co/chat/" },
+    { name: "OpenRouter", url: "https://openrouter.ai/chat" },
+    { name: "AI Studio", url: "https://aistudio.google.com/" },
+    { name: "T3 Chat", url: "https://t3.chat/" },
   ];
   const TARGET_STORAGE_KEY = "zsSelectedMcpTarget";
   const DEFAULT_TARGET_ID = "vscode";

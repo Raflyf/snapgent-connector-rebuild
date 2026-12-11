@@ -16,7 +16,7 @@ Native Rust and TypeScript rebuild of [herdodp/snapgent-connector](https://githu
   - Native Win32 process detection (`CreateToolhelp32Snapshot`, zero `tasklist.exe` subprocess spawning) supporting **VS Code**, **VS Code Insiders**, **VSCodium**, **Antigravity IDE**, **Cursor**, **Windsurf**, **Trae**, **Kiro**, **Positron**, and **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, PhpStorm, CLion, GoLand, RustRover, Rider, DataGrip, RubyMine, Android Studio), plus `ZS_WORKSPACE` / `VSCODE_WORKSPACE` overrides for headless use or other editors such as Zed.
 - **`extension/` -> `extension/dist/`**
   - Manifest V3 browser extension (Chromium and Firefox 128+) written in TypeScript and bundled with `esbuild`.
-  - Supports 13 AI web interfaces: ChatGPT, Claude, DeepSeek, Gemini, Grok, Kimi, GLM (`chat.z.ai`), Qwen, Qwen Coder, Arena, Meta AI, Ptero, and Mistral.
+  - Supports 21 AI web interfaces: ChatGPT, Claude, DeepSeek, Gemini, Grok, Kimi, GLM (`chat.z.ai`), Qwen, Qwen Coder, Arena, Meta AI, Ptero, Mistral, Perplexity, Copilot, Poe, Duck.ai, HuggingChat, OpenRouter, AI Studio, and T3 Chat.
   - Adaptive Dark/Light overlay UI theme (`overlay-theme.css`) and automatic `tool_code` / tool-amnesia recovery (`core/config.ts`, `core/main.ts`, `providers/gemini.ts`).
 
 ## Prerequisites

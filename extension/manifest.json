@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "snapgentV4 (Rust+TS)",
   "version": "4.0.0",
-  "description": "Connect ChatGPT, Claude, DeepSeek, Gemini, Grok, Kimi, GLM, Qwen, Qwen Coder, Arena, Meta AI, Ptero, or Mistral to Antigravity IDE / VS Code and local MCP servers via a native Rust bridge.",
+  "description": "Connect 21 AI web interfaces (ChatGPT, Claude, DeepSeek, Gemini, Grok, Kimi, GLM, Qwen, Qwen Coder, Arena, Meta AI, Ptero, Mistral, Perplexity, Copilot, Poe, Duck.ai, HuggingChat, OpenRouter, AI Studio, T3 Chat) to Antigravity IDE / VS Code and local MCP servers via a native Rust bridge.",
   "browser_specific_settings": {
     "gecko": {
       "id": "snapgent-v4@connector.local",
@@ -30,6 +30,16 @@
     "https://ptero.pro/*",
     "https://grok.com/*",
     "https://chat.mistral.ai/*",
+    "https://www.perplexity.ai/*",
+    "https://perplexity.ai/*",
+    "https://copilot.microsoft.com/*",
+    "https://copilot.com/*",
+    "https://poe.com/*",
+    "https://duck.ai/*",
+    "https://huggingface.co/*",
+    "https://openrouter.ai/*",
+    "https://aistudio.google.com/*",
+    "https://t3.chat/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],
@@ -281,6 +291,7 @@
         "core/antislop-data.js",
         "core/parser.js",
         "core/guard.js",
+        "core/generic-provider.js",
         "providers/mistral.js",
         "core/camouflage.js",
         "core/overlay.js",
@@ -332,6 +343,176 @@
         "core/parser.js",
         "core/guard.js",
         "providers/qwen-coder.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.perplexity.ai/*",
+        "https://perplexity.ai/*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/perplexity.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://copilot.microsoft.com/*",
+        "https://copilot.com/*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/copilot.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://poe.com/*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/poe.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://duck.ai/*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/duckai.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://huggingface.co/chat*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/huggingface.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://openrouter.ai/chat*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/openrouter.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://aistudio.google.com/*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/aistudio.js",
+        "core/camouflage.js",
+        "core/overlay.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "overlay-theme.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://t3.chat/*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/antislop-data.js",
+        "core/parser.js",
+        "core/guard.js",
+        "core/generic-provider.js",
+        "providers/t3chat.js",
         "core/camouflage.js",
         "core/overlay.js",
         "core/main.js"

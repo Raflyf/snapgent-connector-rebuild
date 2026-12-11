@@ -1,6 +1,6 @@
 // Shared TypeScript contract for MV3 content scripts and service worker.
 // Scripts load in manifest.json order inside Chrome/Firefox isolated world:
-//   core/config.js -> core/antislop-data.js -> core/parser.js -> core/guard.js -> providers/<site>.js -> core/camouflage.js -> core/overlay.js -> core/main.js
+//   core/config.js -> core/antislop-data.js -> core/parser.js -> core/guard.js -> [core/generic-provider.js] -> providers/<site>.js -> core/camouflage.js -> core/overlay.js -> core/main.js
 
 type DiagFn = (event?: string, data?: Record<string, any>) => void;
 
@@ -59,6 +59,7 @@ declare var ZS: Record<string, any>;
 declare var ZS_ANTISLOP: Record<string, any>;
 declare var ZSParse: Record<string, any>;
 declare var ZSGuard: Record<string, any>;
+declare var ZSGenericProvider: Record<string, any>;
 declare var ZSCamouflage: Record<string, any>;
 declare var ZSOverlay: Record<string, any>;
 declare var ZSProvider: ZSProviderAPI;

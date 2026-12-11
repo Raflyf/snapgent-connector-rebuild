@@ -153,3 +153,93 @@ test("ZSGuard formatRunStats formats args, token estimates, and durations", () =
   });
   assert.equal(out, "path: src · in ~100 tok · out ~1.2k tok · 1.4s");
 });
+
+test("ZSGenericProvider registers Mistral and all 8 new providers with valid ZSProviderAPI contracts", () => {
+  const genericCode = fs.readFileSync(path.join(ROOT, "dist/core/generic-provider.js"), "utf8");
+  const parseCode = fs.readFileSync(path.join(ROOT, "dist/core/parser.js"), "utf8");
+  const providerFiles = [
+    ["dist/providers/mistral.js", "mistral", "Mistral"],
+    ["dist/providers/perplexity.js", "perplexity", "Perplexity"],
+    ["dist/providers/copilot.js", "copilot", "Copilot"],
+    ["dist/providers/poe.js", "poe", "Poe"],
+    ["dist/providers/duckai.js", "duckai", "Duck.ai"],
+    ["dist/providers/huggingface.js", "huggingface", "HuggingChat"],
+    ["dist/providers/openrouter.js", "openrouter", "OpenRouter"],
+    ["dist/providers/aistudio.js", "aistudio", "AI Studio"],
+    ["dist/providers/t3chat.js", "t3chat", "T3 Chat"],
+  ];
+
+  const requiredFns = [
+    "allItems",
+    "isUserItem",
+    "isAssistantItem",
+    "itemText",
+    "classifyText",
+    "lastAssistant",
+    "readAssistant",
+    "getEditor",
+    "editorText",
+    "chatIsEmpty",
+    "isFreshChat",
+    "typeAndSend",
+    "stopGeneration",
+    "isGenerating",
+    "isBusyNow",
+    "captchaPresent",
+    "scanError",
+    "conversationKey",
+    "installSendHooks",
+    "findToolBlockSpot",
+  ];
+
+  for (const [relPath, expectedId, expectedName] of providerFiles) {
+    const ctx = vm.createContext({
+      console,
+      setTimeout,
+      clearTimeout,
+      Date,
+      Math,
+      JSON,
+      Map,
+      Set,
+      WeakMap,
+      RegExp,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+      HTMLTextAreaElement: function HTMLTextAreaElement() {},
+      HTMLInputElement: function HTMLInputElement() {},
+      location: { hostname: "example.test", pathname: "/chat/abc-123", search: "" },
+      document: { querySelector: () => null, querySelectorAll: () => [] },
+      window: {},
+    });
+    vm.runInContext(parseCode, ctx, { filename: "dist/core/parser.js" });
+    vm.runInContext(genericCode, ctx, { filename: "dist/core/generic-provider.js" });
+    const providerCode = fs.readFileSync(path.join(ROOT, relPath), "utf8");
+    vm.runInContext(providerCode, ctx, { filename: relPath });
+
+    const p = ctx.ZSProvider;
+    assert.ok(p, `${relPath} should define ZSProvider`);
+    assert.equal(p.id, expectedId);
+    assert.equal(p.displayName, expectedName);
+    for (const fn of requiredFns) {
+      assert.equal(typeof p[fn], "function", `${expectedId}.${fn} must be a function`);
+    }
+    assert.equal(p.conversationKey(), `${expectedId}:/chat/abc-123`);
+    assert.equal(p.isFreshChat(), false);
+    assert.equal(p.scanError(), `The ${expectedName} input box is not available.`);
+    const fakeItem = {
+      nodeType: 1,
+      tagName: "DIV",
+      matches: () => false,
+      childNodes: [
+        { nodeType: 1, tagName: "P", matches: () => false, childNodes: [{ nodeType: 3, nodeValue: "Line 1" }] },
+        { nodeType: 1, tagName: "P", matches: () => false, childNodes: [{ nodeType: 3, nodeValue: "Line 2" }] },
+      ],
+    };
+    assert.equal(p.classifyText(fakeItem).trim(), "Line 1\nLine 2");
+  }
+});
