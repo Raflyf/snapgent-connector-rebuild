@@ -1044,16 +1044,16 @@ html.zs-light.zs-site-chatgpt [class*="group/user-message"] [class*="bg-token"]:
 
 .zs-chip-head {
   display: flex; align-items: center; gap: 9px;
-  padding: 8px 13px;
+  padding: 8px 13px; min-width: 0;
 }
 .zs-chip-ic {
   display: inline-flex; align-items: center; justify-content: center;
   width: 16px; height: 16px; flex: none; color: var(--cat);
 }
 .zs-chip-ic svg { width: 16px; height: 16px; }
-.zs-chip-tx { font-weight: 600; letter-spacing: 0.1px; }
+.zs-chip-tx { font-weight: 600; letter-spacing: 0.1px; flex: none; white-space: nowrap; }
 .zs-chip-dt {
-  opacity: 0.6; font-size: 11px; margin-left: 2px; flex: 1;
+  opacity: 0.6; font-size: 11px; margin-left: 2px; flex: 1; min-width: 0;
   font-family: ui-monospace, "Cascadia Code", "Cascadia Mono", monospace;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

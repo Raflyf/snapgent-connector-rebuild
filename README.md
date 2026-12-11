@@ -27,19 +27,13 @@ Native Rust and TypeScript rebuild of [herdodp/snapgent-connector](https://githu
 
 ## Build from Source
 
-1. Install extension dev dependencies:
-
-```powershell
-cd extension
-npm install
-cd ..
-```
-
-2. Build release Rust binaries (`bridge.exe`, `vscode_mcp.exe`), typecheck and bundle `extension/dist/`, and generate `config.json`:
+Run the self-contained build script (it installs `extension/node_modules` automatically if missing, builds `bridge.exe` and `vscode_mcp.exe`, runs extension typecheck/bundle/tests, and writes `config.json`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-all.ps1
 ```
+
+Prebuilt Windows binaries (`bridge.exe`, `vscode_mcp.exe`) and zipped `extension/dist/` packages are published on [GitHub Releases](https://github.com/Raflyf/snapgent-connector-rebuild/releases) for tagged `v*` releases.
 
 ## Usage
 

@@ -9,12 +9,14 @@ $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).ta
 Copy-Item (Join-Path $targetDir "release\bridge.exe") (Join-Path $PSScriptRoot "bridge.exe") -Force
 Copy-Item (Join-Path $targetDir "release\vscode_mcp.exe") (Join-Path $PSScriptRoot "vscode_mcp.exe") -Force
 
-Write-Host "[2/3] Typechecking and building TypeScript extension -> extension/dist..."
+Write-Host "[2/3] Checking extension dependencies, running tests, and building extension/dist..."
 Push-Location (Join-Path $PSScriptRoot "extension")
 try {
-    npm run typecheck
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    npm run build
+    if (-not (Test-Path -LiteralPath "node_modules")) {
+        npm ci
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    npm run check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location

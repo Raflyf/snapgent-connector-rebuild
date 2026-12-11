@@ -30,9 +30,19 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr :17613 ^| findstr LISTENING 2
     set "OLDPID=%%a"
 )
 if defined OLDPID (
-    echo   Replacing previous bridge ^(pid !OLDPID!^) on port 17613...
-    taskkill /F /T /PID !OLDPID! >nul 2>nul
-    timeout /t 1 /nobreak >nul
+    tasklist /FI "PID eq !OLDPID!" /FO CSV /NH 2>nul | findstr /I "bridge.exe" >nul
+    if not errorlevel 1 (
+        echo   Replacing previous bridge ^(pid !OLDPID!^) on port 17613...
+        taskkill /F /T /PID !OLDPID! >nul 2>nul
+        timeout /t 1 /nobreak >nul
+    ) else (
+        echo.
+        echo   WARNING: Port 17613 is already in use by another process ^(pid !OLDPID!^), not bridge.exe.
+        echo   Stop that process or set ZS_BRIDGE_PORT to another port before launching.
+        echo.
+        pause
+        exit /b 1
+    )
 )
 
 echo.

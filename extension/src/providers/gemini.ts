@@ -822,8 +822,11 @@ var ZSProvider: ZSProviderAPI = (() => {
     thinkingSel: S.thinking,
     // Gemini (Angular) re-renders a turn's content subtree on every update,
     // wiping any chip placed inside it. Tell the core to anchor chips at the
-    // turn-element level instead, where they survive those re-renders.
+    // turn-element level instead, where they survive those re-renders, and
+    // align each assistant chip to <message-content> so it matches the centered
+    // transcript column.
     chipAtItemLevel: true,
+    chipAlignToReply: true,
     // The "WorkingÃ¢â‚¬Â¦" input cover overshoots the editor box by this many px on
     // each side. Gemini's Quill keeps typed text near the rounded corners, so a
     // few px of bleed hides the slivers that would otherwise peek (see placeBar /
