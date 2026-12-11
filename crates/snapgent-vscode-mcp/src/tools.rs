@@ -1,0 +1,1091 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use walkdir::WalkDir;
+
+use crate::workspace::{active_workspace_folder, normalize_target, relative_posix};
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".next",
+    "dist",
+    "build",
+    "target",
+];
+const MAX_RESULTS: usize = 500;
+const MAX_FILE_CHARS: usize = 200_000;
+const SAFE_PROJECT_SCRIPTS: &[&str] = &["build", "check", "format", "lint", "test", "typecheck"];
+
+pub fn get_root() -> Result<PathBuf, String> {
+    active_workspace_folder()
+        .ok_or_else(|| "Open a project folder in VS Code or Antigravity IDE before using the VS Code MCP server.".to_string())
+}
+
+fn is_ignored_dir(name: &str) -> bool {
+    IGNORED_DIRS.contains(&name)
+}
+
+fn fnmatch(pattern: &str, text: &str) -> bool {
+    #[cfg(windows)]
+    let (p, t) = (pattern.to_ascii_lowercase(), text.to_ascii_lowercase());
+    #[cfg(not(windows))]
+    let (p, t) = (pattern.to_string(), text.to_string());
+
+    let p_bytes: Vec<char> = p.chars().collect();
+    let t_bytes: Vec<char> = t.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_p, mut star_t) = (None, 0usize);
+
+    while ti < t_bytes.len() {
+        if pi < p_bytes.len() && (p_bytes[pi] == '?' || p_bytes[pi] == t_bytes[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p_bytes.len() && p_bytes[pi] == '*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p_bytes.len() && p_bytes[pi] == '*' {
+        pi += 1;
+    }
+    pi == p_bytes.len()
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let mut iter = s.char_indices();
+    if let Some((idx, _)) = iter.nth(max) {
+        s[..idx].to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+fn run_process(program: &str, args: &[String], root: &Path, timeout_secs: u64) -> Result<String, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn '{program}': {e}"))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+
+    let out_handle = std::thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe.take() {
+            let _ = std::io::Read::read_to_end(&mut r, &mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe.take() {
+            let _ = std::io::Read::read_to_end(&mut r, &mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Command timed out after {timeout_secs}s"));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(format!("Failed while waiting for command: {e}")),
+        }
+    };
+
+    let stdout_bytes = out_handle.join().unwrap_or_default();
+    let stderr_bytes = err_handle.join().unwrap_or_default();
+    let stdout_str = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
+    let stderr_str = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+    let output = if !stdout_str.is_empty() {
+        stdout_str
+    } else if !stderr_str.is_empty() {
+        stderr_str
+    } else {
+        "(no output)".to_string()
+    };
+    let capped = truncate_chars(&output, MAX_FILE_CHARS);
+    if !status.success() {
+        return Err(format!(
+            "Command exited with status {}:\n{capped}",
+            status.code().unwrap_or(-1)
+        ));
+    }
+    Ok(capped)
+}
+
+fn iter_files(base: &Path) -> Vec<PathBuf> {
+    if base.is_file() {
+        return vec![base.to_path_buf()];
+    }
+    let mut files = Vec::new();
+    let walker = WalkDir::new(base)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                return !entry
+                    .file_name()
+                    .to_str()
+                    .map(is_ignored_dir)
+                    .unwrap_or(false);
+            }
+            true
+        });
+
+    for entry in walker.flatten() {
+        if entry.file_type().is_file() {
+            files.push(entry.into_path());
+        }
+    }
+    files
+}
+
+fn read_text_lossy(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub fn get_workspace_info(root: &Path) -> Value {
+    json!({
+        "name": root.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+        "path": root.to_string_lossy(),
+        "is_git_repository": root.join(".git").exists(),
+    })
+}
+
+pub fn get_project_info(root: &Path) -> Value {
+    let mut manifests = Vec::new();
+    let fixed = ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "pom.xml"];
+    for name in fixed {
+        let candidate = root.join(name);
+        if candidate.is_file() {
+            let mut entry = json!({ "path": relative_posix(&candidate, root) });
+            if name == "package.json" {
+                match read_text_lossy(&candidate).and_then(|s| {
+                    serde_json::from_str::<Value>(&s).map_err(|e| e.to_string())
+                }) {
+                    Ok(pkg) => {
+                        entry["name"] = pkg.get("name").cloned().unwrap_or(Value::Null);
+                        entry["scripts"] = pkg.get("scripts").cloned().unwrap_or_else(|| json!({}));
+                    }
+                    Err(e) => entry["error"] = Value::String(e),
+                }
+            }
+            manifests.push(entry);
+        }
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        let mut slns: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sln"))
+            .collect();
+        slns.sort();
+        for p in slns.into_iter().take(10) {
+            manifests.push(json!({ "path": relative_posix(&p, root) }));
+        }
+    }
+    json!({
+        "workspace": root.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+        "manifests": manifests,
+    })
+}
+
+pub fn list_dir(root: &Path, path: &str) -> Result<Value, String> {
+    let target = normalize_target(path, root)?;
+    if !target.exists() {
+        return Err(format!("Directory not found: {path}"));
+    }
+    if !target.is_dir() {
+        return Err(format!("Not a directory: {path}"));
+    }
+    let mut children: Vec<PathBuf> = fs::read_dir(&target)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    children.sort_by(|a, b| {
+        let a_file = a.is_file();
+        let b_file = b.is_file();
+        a_file.cmp(&b_file).then_with(|| {
+            let an = a.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            let bn = b.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            an.cmp(&bn)
+        })
+    });
+    let items: Vec<Value> = children
+        .into_iter()
+        .map(|child| {
+            json!({
+                "name": child.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+                "path": relative_posix(&child, root),
+                "type": if child.is_dir() { "directory" } else { "file" },
+            })
+        })
+        .collect();
+    Ok(Value::Array(items))
+}
+
+pub fn list_tree(root: &Path, path: &str, max_depth: i64) -> Result<Value, String> {
+    let target = normalize_target(path, root)?;
+    if !target.is_dir() {
+        return Err(format!("Not a directory: {path}"));
+    }
+    let depth_limit = max_depth.clamp(0, 8) as usize;
+    let mut result = Vec::new();
+    let walker = WalkDir::new(&target)
+        .min_depth(1)
+        .max_depth(depth_limit + 1)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.file_type().is_dir() {
+                return !entry
+                    .file_name()
+                    .to_str()
+                    .map(is_ignored_dir)
+                    .unwrap_or(false);
+            }
+            true
+        });
+
+    for entry in walker.flatten() {
+        result.push(json!({
+            "path": relative_posix(entry.path(), root),
+            "type": if entry.file_type().is_dir() { "directory" } else { "file" },
+        }));
+        if result.len() >= MAX_RESULTS {
+            break;
+        }
+    }
+    Ok(Value::Array(result))
+}
+
+pub fn find_files(root: &Path, path: &str, pattern: &str) -> Result<Value, String> {
+    let base = normalize_target(path, root)?;
+    if !base.exists() {
+        return Err(format!("Path not found: {path}"));
+    }
+    if !base.is_dir() {
+        return Err(format!("Not a directory: {path}"));
+    }
+    let mut matches = Vec::new();
+    for file_path in iter_files(&base) {
+        let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let rel_base = relative_posix(&file_path, &base);
+        if fnmatch(pattern, name) || fnmatch(pattern, &rel_base) {
+            matches.push(Value::String(relative_posix(&file_path, root)));
+            if matches.len() >= MAX_RESULTS {
+                break;
+            }
+        }
+    }
+    Ok(Value::Array(matches))
+}
+
+pub fn search_files(
+    root: &Path,
+    path: &str,
+    query: &str,
+    file_pattern: &str,
+    case_sensitive: bool,
+) -> Result<Value, String> {
+    let target = normalize_target(path, root)?;
+    if !target.exists() {
+        return Err(format!("Path not found: {path}"));
+    }
+    if query.trim().is_empty() {
+        return Err("Search query cannot be empty.".to_string());
+    }
+    let needle = if case_sensitive {
+        query.to_string()
+    } else {
+        query.to_lowercase()
+    };
+    let mut matches = Vec::new();
+    for file_path in iter_files(&target) {
+        let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !fnmatch(file_pattern, name) {
+            continue;
+        }
+        let Ok(text) = read_text_lossy(&file_path) else {
+            continue;
+        };
+        let rel = relative_posix(&file_path, root);
+        for (idx, line) in text.lines().enumerate() {
+            let found = if case_sensitive {
+                line.contains(&needle)
+            } else {
+                line.to_lowercase().contains(&needle)
+            };
+            if found {
+                matches.push(json!({
+                    "path": rel,
+                    "line": idx + 1,
+                    "text": truncate_chars(line, 500),
+                }));
+                if matches.len() >= MAX_RESULTS {
+                    return Ok(Value::Array(matches));
+                }
+            }
+        }
+    }
+    Ok(Value::Array(matches))
+}
+
+pub fn read_file(root: &Path, path: &str) -> Result<String, String> {
+    let target = normalize_target(path, root)?;
+    if !target.is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+    let content = read_text_lossy(&target)?;
+    if content.chars().count() > MAX_FILE_CHARS {
+        Ok(format!("{}\n[truncated]", truncate_chars(&content, MAX_FILE_CHARS)))
+    } else {
+        Ok(content)
+    }
+}
+
+pub fn read_files(root: &Path, paths: &[String]) -> Result<Value, String> {
+    if paths.len() > 50 {
+        return Err("Read at most 50 files per request.".to_string());
+    }
+    let mut out = Vec::with_capacity(paths.len());
+    for p in paths {
+        out.push(json!({ "path": p, "content": read_file(root, p)? }));
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn read_file_lines(root: &Path, path: &str, start_line: i64, end_line: i64) -> Result<String, String> {
+    if start_line < 1 || end_line < start_line {
+        return Err("Line numbers must be positive, and end_line must be >= start_line.".to_string());
+    }
+    if end_line - start_line > 999 {
+        return Err("Read at most 1000 lines per request.".to_string());
+    }
+    let content = read_file(root, path)?;
+    let lines: Vec<&str> = content.lines().collect();
+    let start = (start_line as usize).saturating_sub(1);
+    let end = (end_line as usize).min(lines.len());
+    if start >= end {
+        return Ok(String::new());
+    }
+    let mut out = String::new();
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        if offset > 0 {
+            out.push('\n');
+        }
+        use std::fmt::Write;
+        let _ = write!(out, "{}: {}", start + offset + 1, line);
+    }
+    Ok(out)
+}
+
+pub fn get_file_info(root: &Path, path: &str) -> Result<Value, String> {
+    let target = normalize_target(path, root)?;
+    if !target.exists() {
+        return Err(format!("Path not found: {path}"));
+    }
+    let meta = fs::metadata(&target).map_err(|e| e.to_string())?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let suffix = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    Ok(json!({
+        "path": relative_posix(&target, root),
+        "type": if target.is_dir() { "directory" } else { "file" },
+        "size_bytes": meta.len(),
+        "modified": modified,
+        "suffix": suffix,
+    }))
+}
+
+fn extract_ident(s: &str, allow_dollar: bool) -> Option<&str> {
+    let mut chars = s.char_indices();
+    let (_, first) = chars.next()?;
+    let valid_start = first.is_ascii_alphabetic() || first == '_' || (allow_dollar && first == '$');
+    if !valid_start {
+        return None;
+    }
+    let mut end = first.len_utf8();
+    for (idx, ch) in chars {
+        if ch.is_ascii_alphanumeric() || ch == '_' || (allow_dollar && ch == '$') {
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some(&s[..end])
+}
+
+fn parse_outline_symbol(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    // Python def / async def
+    let py = t.strip_prefix("async ").map(str::trim_start).unwrap_or(t);
+    if let Some(rest) = py.strip_prefix("def ").map(str::trim_start) {
+        return extract_ident(rest, false);
+    }
+    // class (Python/JS/TS)
+    let cls = t
+        .strip_prefix("export ")
+        .map(str::trim_start)
+        .unwrap_or(t)
+        .strip_prefix("default ")
+        .map(str::trim_start)
+        .unwrap_or_else(|| t.strip_prefix("export ").map(str::trim_start).unwrap_or(t));
+    if let Some(rest) = cls.strip_prefix("class ").map(str::trim_start) {
+        return extract_ident(rest, true);
+    }
+    // Rust pub/async fn, struct, enum, trait
+    let rs = t
+        .strip_prefix("pub(crate) ")
+        .or_else(|| t.strip_prefix("pub "))
+        .map(str::trim_start)
+        .unwrap_or(t);
+    let rs_fn = rs.strip_prefix("async ").map(str::trim_start).unwrap_or(rs);
+    for kw in ["fn ", "struct ", "enum ", "trait "] {
+        if let Some(rest) = rs_fn.strip_prefix(kw).map(str::trim_start) {
+            return extract_ident(rest, false);
+        }
+    }
+    // JS/TS function / export async function
+    let js = t
+        .strip_prefix("export ")
+        .map(str::trim_start)
+        .unwrap_or(t);
+    let js_fn = js.strip_prefix("async ").map(str::trim_start).unwrap_or(js);
+    if let Some(rest) = js_fn.strip_prefix("function ").map(str::trim_start) {
+        return extract_ident(rest, true);
+    }
+    // JS/TS const/let/var foo = [async] (function | (...) => | ident =>)
+    for kw in ["const ", "let ", "var "] {
+        if let Some(rest) = js.strip_prefix(kw).map(str::trim_start)
+            && let Some(ident) = extract_ident(rest, true)
+        {
+            let after_ident = rest[ident.len()..].trim_start();
+            if let Some(after_eq) = after_ident.strip_prefix('=').map(str::trim_start) {
+                let rhs = after_eq
+                    .strip_prefix("async ")
+                    .map(str::trim_start)
+                    .unwrap_or(after_eq);
+                if rhs.starts_with("function")
+                    || (rhs.starts_with('(') && rhs.contains("=>"))
+                    || (extract_ident(rhs, true)
+                        .map(|id| rhs[id.len()..].trim_start().starts_with("=>"))
+                        .unwrap_or(false))
+                {
+                    return Some(ident);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn get_file_outline(root: &Path, path: &str) -> Result<Value, String> {
+    let content = read_file(root, path)?;
+    let mut out = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        if let Some(name) = parse_outline_symbol(line) {
+            out.push(json!({ "name": name, "line": idx + 1 }));
+            if out.len() >= MAX_RESULTS {
+                break;
+            }
+        }
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn create_file(root: &Path, path: &str, content: &str) -> Result<String, String> {
+    let target = normalize_target(path, root)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("File already exists: {path}")
+            } else {
+                e.to_string()
+            }
+        })?;
+    file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(format!("Created {}", relative_posix(&target, root)))
+}
+
+pub fn write_file(root: &Path, path: &str, content: &str) -> Result<String, String> {
+    let target = normalize_target(path, root)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(format!("Saved {}", relative_posix(&target, root)))
+}
+
+pub fn edit_file(
+    root: &Path,
+    path: &str,
+    old_text: &str,
+    new_text: &str,
+    replace_all: bool,
+) -> Result<String, String> {
+    if old_text.is_empty() {
+        return Err("old_text cannot be empty.".to_string());
+    }
+    let target = normalize_target(path, root)?;
+    if !target.is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+    let content = read_text_lossy(&target)?;
+    let occurrences = content.matches(old_text).count();
+    if occurrences == 0 {
+        return Err("The exact old_text was not found.".to_string());
+    }
+    if !replace_all && occurrences != 1 {
+        return Err(format!(
+            "old_text occurs {occurrences} times; provide a unique snippet or set replace_all."
+        ));
+    }
+    let updated = if replace_all {
+        content.replace(old_text, new_text)
+    } else {
+        content.replacen(old_text, new_text, 1)
+    };
+    fs::write(&target, updated.as_bytes()).map_err(|e| e.to_string())?;
+    let count = if replace_all { occurrences } else { 1 };
+    Ok(format!(
+        "Updated {} ({count} replacement(s))",
+        relative_posix(&target, root)
+    ))
+}
+
+pub fn create_directory(root: &Path, path: &str) -> Result<String, String> {
+    let target = normalize_target(path, root)?;
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    Ok(format!("Directory ready: {}", relative_posix(&target, root)))
+}
+
+pub fn move_file(root: &Path, source: &str, destination: &str) -> Result<String, String> {
+    let src = normalize_target(source, root)?;
+    let dst = normalize_target(destination, root)?;
+    if !src.is_file() {
+        return Err(format!("File not found: {source}"));
+    }
+    if dst.exists() {
+        return Err(format!("Destination already exists: {destination}"));
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Moved {} to {}",
+        relative_posix(&src, root),
+        relative_posix(&dst, root)
+    ))
+}
+
+pub fn copy_file(root: &Path, source: &str, destination: &str) -> Result<String, String> {
+    let src = normalize_target(source, root)?;
+    let dst = normalize_target(destination, root)?;
+    if !src.is_file() {
+        return Err(format!("File not found: {source}"));
+    }
+    if dst.exists() {
+        return Err(format!("Destination already exists: {destination}"));
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Copied {} to {}",
+        relative_posix(&src, root),
+        relative_posix(&dst, root)
+    ))
+}
+
+pub fn delete_file(root: &Path, path: &str) -> Result<String, String> {
+    let target = normalize_target(path, root)?;
+    let rel = relative_posix(&target, root);
+    let has_git = Path::new(&rel)
+        .components()
+        .any(|c| matches!(c, Component::Normal(n) if n == ".git"));
+    if rel == "." || has_git {
+        return Err(format!("Refusing to delete protected path: {path}"));
+    }
+    if target.is_dir() {
+        return Err(format!("Not a file (directories are not deleted): {path}"));
+    }
+    if !target.is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+    fs::remove_file(&target).map_err(|e| e.to_string())?;
+    Ok(format!("Deleted {rel}"))
+}
+
+pub fn apply_patch(root: &Path, path: &str, edits: &[Value]) -> Result<String, String> {
+    if edits.is_empty() {
+        return Err("edits must be a non-empty list.".to_string());
+    }
+    let target = normalize_target(path, root)?;
+    if !target.is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+    let mut content = read_text_lossy(&target)?;
+    for (idx, edit) in edits.iter().enumerate() {
+        let num = idx + 1;
+        let obj = edit
+            .as_object()
+            .ok_or_else(|| format!("Edit {num} must be an object with old_text and new_text."))?;
+        let old_text = obj
+            .get("old_text")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("Edit {num} needs a non-empty old_text and a string new_text."))?;
+        let new_text = obj
+            .get("new_text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("Edit {num} needs a non-empty old_text and a string new_text."))?;
+        let occurrences = content.matches(old_text).count();
+        if occurrences != 1 {
+            return Err(format!(
+                "Edit {num}: old_text occurs {occurrences} times; it must match exactly once. No changes were written."
+            ));
+        }
+        content = content.replacen(old_text, new_text, 1);
+    }
+    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Patched {} ({} edit(s))",
+        relative_posix(&target, root),
+        edits.len()
+    ))
+}
+
+pub fn git_status(root: &Path) -> Result<String, String> {
+    run_process(
+        "git",
+        &["status".into(), "--short".into(), "--branch".into()],
+        root,
+        30,
+    )
+}
+
+pub fn git_diff(root: &Path, path: &str) -> Result<String, String> {
+    let mut args = vec!["diff".into(), "--".into()];
+    if !path.is_empty() {
+        let target = normalize_target(path, root)?;
+        args.push(relative_posix(&target, root));
+    }
+    run_process("git", &args, root, 30)
+}
+
+pub fn git_log(root: &Path, limit: i64) -> Result<String, String> {
+    if !(1..=50).contains(&limit) {
+        return Err("limit must be between 1 and 50.".to_string());
+    }
+    run_process(
+        "git",
+        &["log".into(), format!("-{limit}"), "--oneline".into(), "--decorate".into()],
+        root,
+        30,
+    )
+}
+
+pub fn git_branches(root: &Path) -> Result<String, String> {
+    run_process(
+        "git",
+        &["branch".into(), "--format=%(refname:short)".into()],
+        root,
+        30,
+    )
+}
+
+pub fn git_add(root: &Path, paths: &[String]) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("paths must be a non-empty list.".to_string());
+    }
+    let mut rels = Vec::with_capacity(paths.len());
+    for p in paths {
+        let rel = relative_posix(&normalize_target(p, root)?, root);
+        if rel == "." {
+            return Err("Stage specific paths, not the whole workspace.".to_string());
+        }
+        rels.push(rel);
+    }
+    let mut args = vec!["add".into(), "--".into()];
+    args.extend(rels.iter().cloned());
+    run_process("git", &args, root, 30)?;
+    Ok(format!("Staged {} path(s): {}", rels.len(), rels.join(", ")))
+}
+
+pub fn git_commit(root: &Path, message: &str) -> Result<String, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Commit message cannot be empty.".to_string());
+    }
+    run_process("git", &["commit".into(), "-m".into(), trimmed.into()], root, 120)
+}
+
+pub fn run_command(root: &Path, command: &str, extra_args: &[String]) -> Result<String, String> {
+    if command.trim().is_empty() {
+        return Err("Command cannot be empty.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        let mut args = vec!["/c".into(), command.into()];
+        args.extend(extra_args.iter().cloned());
+        run_process("cmd.exe", &args, root, 30)
+    }
+    #[cfg(not(windows))]
+    {
+        run_process(command, extra_args, root, 30)
+    }
+}
+
+fn package_script_command(script: &str, root: &Path) -> Result<(String, Vec<String>), String> {
+    if !SAFE_PROJECT_SCRIPTS.contains(&script) {
+        return Err(format!("Script must be one of: {}.", SAFE_PROJECT_SCRIPTS.join(", ")));
+    }
+    let pkg_path = root.join("package.json");
+    if !pkg_path.is_file() {
+        return Err("No package.json found in the workspace root.".to_string());
+    }
+    let raw = read_text_lossy(&pkg_path)?;
+    let pkg: Value = serde_json::from_str(&raw).map_err(|e| format!("Could not read package.json: {e}"))?;
+    let has_script = pkg
+        .get("scripts")
+        .and_then(Value::as_object)
+        .map(|m| m.contains_key(script))
+        .unwrap_or(false);
+    if !has_script {
+        return Err(format!("package.json does not define the '{script}' script."));
+    }
+    let manager = if root.join("pnpm-lock.yaml").exists() {
+        "pnpm"
+    } else if root.join("yarn.lock").exists() {
+        "yarn"
+    } else if root.join("bun.lock").exists() || root.join("bun.lockb").exists() {
+        "bun"
+    } else {
+        "npm"
+    };
+    #[cfg(windows)]
+    {
+        Ok((
+            "cmd.exe".into(),
+            vec!["/c".into(), manager.into(), "run".into(), script.into()],
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok((manager.into(), vec!["run".into(), script.into()]))
+    }
+}
+
+pub fn run_project_script(root: &Path, script: &str) -> Result<String, String> {
+    let (prog, args) = package_script_command(script, root)?;
+    run_process(&prog, &args, root, 180)
+}
+
+pub fn run_tests(root: &Path) -> Result<String, String> {
+    if let Ok((prog, args)) = package_script_command("test", root) {
+        return run_process(&prog, &args, root, 300);
+    }
+    if root.join("Cargo.toml").is_file() {
+        return run_process("cargo", &["test".into()], root, 300);
+    }
+    if root.join("pytest.ini").is_file()
+        || root.join("pyproject.toml").is_file()
+        || root.join("tests").is_dir()
+    {
+        return run_process("python", &["-m".into(), "pytest".into()], root, 300);
+    }
+    let has_dotnet = fs::read_dir(root)
+        .ok()
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                matches!(
+                    e.path().extension().and_then(|s| s.to_str()),
+                    Some("sln") | Some("csproj")
+                )
+            })
+        })
+        .unwrap_or(false);
+    if has_dotnet {
+        return run_process("dotnet", &["test".into()], root, 300);
+    }
+    Err("No supported test setup found (package.json, Cargo.toml, pytest, or .NET project).".to_string())
+}
+
+pub fn catalog() -> Value {
+    let s = json!({"type": "string"});
+    let tool = |name: &str, desc: &str, props: Value, req: &[&str]| {
+        json!({
+            "name": name,
+            "description": desc,
+            "inputSchema": {
+                "type": "object",
+                "properties": props,
+                "required": req,
+            }
+        })
+    };
+    Value::Array(vec![
+        tool("get_workspace_info", "Get the active VS Code / Antigravity IDE workspace name, path, and Git status.", json!({}), &[]),
+        tool("get_project_info", "Inspect common project manifests and package scripts.", json!({}), &[]),
+        tool("list_dir", "List files and folders in the workspace.", json!({"path": s}), &[]),
+        tool("list_tree", "List a bounded tree of workspace files and folders.", json!({"path": s, "max_depth": {"type": "integer", "minimum": 0, "maximum": 8}}), &[]),
+        tool("find_files", "Find workspace files by glob pattern.", json!({"path": s, "pattern": s}), &[]),
+        tool("search_files", "Search text in workspace files.", json!({"path": s, "query": s, "file_pattern": s, "case_sensitive": {"type": "boolean"}}), &["path", "query"]),
+        tool("read_file", "Read a UTF-8 text file in the workspace.", json!({"path": s}), &["path"]),
+        tool("read_files", "Read up to 50 workspace files.", json!({"paths": {"type": "array", "items": s}}), &["paths"]),
+        tool("read_file_lines", "Read a bounded line range from a workspace file.", json!({"path": s, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}), &["path"]),
+        tool("get_file_info", "Get size, type, extension, and modification time for a workspace path.", json!({"path": s}), &["path"]),
+        tool("get_file_outline", "List class and function declarations from a source file.", json!({"path": s}), &["path"]),
+        tool("create_file", "Create a new file without overwriting an existing file.", json!({"path": s, "content": s}), &["path"]),
+        tool("write_file", "Write or replace a UTF-8 text file inside the workspace.", json!({"path": s, "content": s}), &["path", "content"]),
+        tool("edit_file", "Replace an exact text snippet; by default the snippet must be unique.", json!({"path": s, "old_text": s, "new_text": s, "replace_all": {"type": "boolean"}}), &["path", "old_text", "new_text"]),
+        tool("create_directory", "Create a directory inside the workspace.", json!({"path": s}), &["path"]),
+        tool("move_file", "Move a file inside the workspace without overwriting a destination.", json!({"source": s, "destination": s}), &["source", "destination"]),
+        tool("copy_file", "Copy a file inside the workspace without overwriting a destination.", json!({"source": s, "destination": s}), &["source", "destination"]),
+        tool("git_status", "Show the current Git branch and working-tree status.", json!({}), &[]),
+        tool("git_diff", "Show unstaged Git changes, optionally for one workspace path.", json!({"path": s}), &[]),
+        tool("git_log", "Show recent Git commits.", json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &[]),
+        tool("git_branches", "List local Git branches.", json!({}), &[]),
+        tool("run_command", "Run a command with the workspace as its working directory.", json!({"command": s, "args": {"type": "array", "items": s}}), &["command"]),
+        tool("run_project_script", "Run a named safe script (build, check, format, lint, test, typecheck) from package.json.", json!({"script": s}), &["script"]),
+        tool("run_tests", "Run the workspace test script, cargo test, pytest, or .NET tests when configured.", json!({}), &[]),
+        tool("delete_file", "Delete one file inside the workspace; directories, the workspace root, and .git are refused.", json!({"path": s}), &["path"]),
+        tool("apply_patch", "Apply several exact text replacements to one file; each old_text must match exactly once and nothing is written if any edit fails.", json!({"path": s, "edits": {"type": "array", "items": {"type": "object", "properties": {"old_text": s, "new_text": s}, "required": ["old_text", "new_text"]}}}), &["path", "edits"]),
+        tool("git_add", "Stage specific workspace paths; staging the whole workspace is refused.", json!({"paths": {"type": "array", "items": s}}), &["paths"]),
+        tool("git_commit", "Commit the currently staged changes with a message; no auto-staging and no amend.", json!({"message": s}), &["message"]),
+    ])
+}
+
+fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Missing required string parameter: {key}"))
+}
+
+fn opt_str<'a>(args: &'a Value, key: &str, default: &'a str) -> &'a str {
+    args.get(key).and_then(Value::as_str).unwrap_or(default)
+}
+
+fn opt_str_vec(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn dispatch(name: &str, args: &Value) -> Result<Value, String> {
+    let root = get_root()?;
+    match name {
+        "get_workspace_info" => Ok(get_workspace_info(&root)),
+        "get_project_info" => Ok(get_project_info(&root)),
+        "list_dir" => list_dir(&root, opt_str(args, "path", ".")),
+        "list_tree" => list_tree(&root, opt_str(args, "path", "."), args.get("max_depth").and_then(Value::as_i64).unwrap_or(3)),
+        "find_files" => find_files(&root, opt_str(args, "path", "."), opt_str(args, "pattern", "*")),
+        "search_files" => search_files(
+            &root,
+            req_str(args, "path")?,
+            req_str(args, "query")?,
+            opt_str(args, "file_pattern", "*"),
+            args.get("case_sensitive").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        "read_file" => read_file(&root, req_str(args, "path")?).map(Value::String),
+        "read_files" => {
+            let arr = args
+                .get("paths")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "Missing required array parameter: paths".to_string())?;
+            let paths: Vec<String> = arr.iter().filter_map(Value::as_str).map(ToString::to_string).collect();
+            read_files(&root, &paths)
+        }
+        "read_file_lines" => read_file_lines(
+            &root,
+            req_str(args, "path")?,
+            args.get("start_line").and_then(Value::as_i64).unwrap_or(1),
+            args.get("end_line").and_then(Value::as_i64).unwrap_or(200),
+        )
+        .map(Value::String),
+        "get_file_info" => get_file_info(&root, req_str(args, "path")?),
+        "get_file_outline" => get_file_outline(&root, req_str(args, "path")?),
+        "create_file" => create_file(&root, req_str(args, "path")?, opt_str(args, "content", "")).map(Value::String),
+        "write_file" => write_file(&root, req_str(args, "path")?, req_str(args, "content")?).map(Value::String),
+        "edit_file" => edit_file(
+            &root,
+            req_str(args, "path")?,
+            req_str(args, "old_text")?,
+            req_str(args, "new_text")?,
+            args.get("replace_all").and_then(Value::as_bool).unwrap_or(false),
+        )
+        .map(Value::String),
+        "create_directory" => create_directory(&root, req_str(args, "path")?).map(Value::String),
+        "move_file" => move_file(&root, req_str(args, "source")?, req_str(args, "destination")?).map(Value::String),
+        "copy_file" => copy_file(&root, req_str(args, "source")?, req_str(args, "destination")?).map(Value::String),
+        "git_status" => git_status(&root).map(Value::String),
+        "git_diff" => git_diff(&root, opt_str(args, "path", "")).map(Value::String),
+        "git_log" => git_log(&root, args.get("limit").and_then(Value::as_i64).unwrap_or(10)).map(Value::String),
+        "git_branches" => git_branches(&root).map(Value::String),
+        "run_command" => run_command(&root, req_str(args, "command")?, &opt_str_vec(args, "args")).map(Value::String),
+        "run_project_script" => run_project_script(&root, req_str(args, "script")?).map(Value::String),
+        "run_tests" => run_tests(&root).map(Value::String),
+        "delete_file" => delete_file(&root, req_str(args, "path")?).map(Value::String),
+        "apply_patch" => {
+            let edits = args
+                .get("edits")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "edits must be a non-empty list.".to_string())?;
+            apply_patch(&root, req_str(args, "path")?, edits).map(Value::String)
+        }
+        "git_add" => {
+            let paths = opt_str_vec(args, "paths");
+            git_add(&root, &paths).map(Value::String)
+        }
+        "git_commit" => git_commit(&root, req_str(args, "message")?).map(Value::String),
+        _ => Err(format!("Unknown tool: {name}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn temp_ws(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "snapgent_rs_test_{label}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp workspace");
+        crate::workspace::canonical_clean(&dir).unwrap_or(dir)
+    }
+
+    #[test]
+    fn catalog_has_28_unique_tools() {
+        let tools = catalog();
+        let arr = tools.as_array().expect("tools array");
+        assert_eq!(arr.len(), 28);
+        let names: HashSet<&str> = arr
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(names.len(), 28);
+        for req in ["delete_file", "apply_patch", "git_add", "git_commit", "list_dir"] {
+            assert!(names.contains(req));
+        }
+    }
+
+    #[test]
+    fn file_ops_and_sandbox_escape() {
+        let ws = temp_ws("file_ops");
+        create_file(&ws, "src/app.js", "export function start() {}\n").unwrap();
+        assert!(read_file(&ws, "src/app.js").unwrap().contains("export function start"));
+        let outline = get_file_outline(&ws, "src/app.js").unwrap();
+        assert_eq!(outline, json!([{"name": "start", "line": 1}]));
+        edit_file(&ws, "src/app.js", "start", "run", false).unwrap();
+        assert!(read_file(&ws, "src/app.js").unwrap().contains("function run"));
+        assert_eq!(find_files(&ws, ".", "*.js").unwrap(), json!(["src/app.js"]));
+        assert!(read_file(&ws, "../outside.txt").is_err());
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn apply_patch_is_atomic() {
+        let ws = temp_ws("atomic");
+        create_file(&ws, "app.txt", "alpha beta gamma").unwrap();
+        apply_patch(
+            &ws,
+            "app.txt",
+            &[
+                json!({"old_text": "alpha", "new_text": "one"}),
+                json!({"old_text": "gamma", "new_text": "three"}),
+            ],
+        )
+        .unwrap();
+        assert_eq!(read_file(&ws, "app.txt").unwrap(), "one beta three");
+        assert!(
+            apply_patch(
+                &ws,
+                "app.txt",
+                &[
+                    json!({"old_text": "one", "new_text": "1"}),
+                    json!({"old_text": "missing", "new_text": "x"}),
+                ]
+            )
+            .is_err()
+        );
+        assert_eq!(read_file(&ws, "app.txt").unwrap(), "one beta three");
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn delete_file_refuses_protected_targets() {
+        let ws = temp_ws("delete");
+        create_file(&ws, "notes.txt", "x").unwrap();
+        fs::create_dir_all(ws.join("folder")).unwrap();
+        fs::create_dir_all(ws.join(".git")).unwrap();
+        fs::write(ws.join(".git/config"), "x").unwrap();
+        assert!(delete_file(&ws, "notes.txt").unwrap().contains("Deleted"));
+        assert!(delete_file(&ws, "folder").is_err());
+        assert!(delete_file(&ws, ".git/config").is_err());
+        assert!(delete_file(&ws, ".").is_err());
+        assert!(delete_file(&ws, "../outside.txt").is_err());
+        let _ = fs::remove_dir_all(&ws);
+    }
+}

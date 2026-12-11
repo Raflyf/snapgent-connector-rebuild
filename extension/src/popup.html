@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #11141a;
+      --surface: #171b23;
+      --surface-hi: #212633;
+      --surface-2: #1f242f;
+      --surface-hover: #293040;
+      --inset: #0e1116;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.19);
+      --divider: rgba(255, 255, 255, 0.08);
+      --specular: rgba(255, 255, 255, 0.09);
+      --text: #eef1f7;
+      --text-2: #c8d0de;
+      --muted: #94a0b8;
+      --accent: #7aa7ff;
+      --accent-solid: #1d4ed8;
+      --accent-hi: #2563eb;
+      --accent-text: #ffffff;
+      --accent-bg: rgba(122, 167, 255, 0.14);
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.13);
+      --ok-border: rgba(52, 211, 153, 0.30);
+      --warn: #fbbf24;
+      --warn-bg: rgba(251, 191, 36, 0.13);
+      --warn-border: rgba(251, 191, 36, 0.30);
+      --bad: #f87171;
+      --bad-bg: rgba(248, 113, 113, 0.13);
+      --bad-border: rgba(248, 113, 113, 0.30);
+      --shadow-card: 0 8px 24px -8px rgba(0, 0, 0, 0.52), inset 0 1px 0 var(--specular);
+      --shadow-key: 0 1px 2px rgba(0, 0, 0, 0.32), inset 0 1px 0 var(--specular);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f1f4f9;
+        --surface: #ffffff;
+        --surface-hi: #ffffff;
+        --surface-2: #f6f8fc;
+        --surface-hover: #eaeff7;
+        --inset: #e8ecf4;
+        --border: rgba(15, 23, 42, 0.10);
+        --border-strong: rgba(15, 23, 42, 0.19);
+        --divider: rgba(15, 23, 42, 0.08);
+        --specular: rgba(255, 255, 255, 0.94);
+        --text: #111827;
+        --text-2: #334155;
+        --muted: #4b5565;
+        --accent: #1d4ed8;
+        --accent-solid: #1d4ed8;
+        --accent-hi: #2563eb;
+        --accent-text: #ffffff;
+        --accent-bg: rgba(29, 78, 216, 0.10);
+        --ok: #047857;
+        --ok-bg: rgba(4, 120, 87, 0.10);
+        --ok-border: rgba(4, 120, 87, 0.25);
+        --warn: #b45309;
+        --warn-bg: rgba(180, 83, 9, 0.10);
+        --warn-border: rgba(180, 83, 9, 0.25);
+        --bad: #b91c1c;
+        --bad-bg: rgba(185, 28, 28, 0.09);
+        --bad-border: rgba(185, 28, 28, 0.26);
+        --shadow-card: 0 8px 20px -6px rgba(15, 23, 42, 0.10), inset 0 1px 0 var(--specular);
+        --shadow-key: 0 1px 2px rgba(15, 23, 42, 0.07), inset 0 1px 0 var(--specular);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html,
+    body {
+      width: 372px;
+      min-width: 372px;
+      max-width: 372px;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      padding: 14px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(180deg, var(--surface-hi) 0%, var(--surface-2) 100%);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-key);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      overflow: hidden;
+    }
+
+    .brand-icon img {
+      width: 18px;
+      height: 18px;
+      display: block;
+      object-fit: contain;
+    }
+
+    .brand-title {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .brand-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+
+    .pill.ok {
+      color: var(--ok);
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+    }
+
+    .pill.warn {
+      color: var(--warn);
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+    }
+
+    .pill.bad {
+      color: var(--bad);
+      background: var(--bad-bg);
+      border-color: var(--bad-border);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: none;
+    }
+
+    /* Telemetry hero deck */
+    .deck {
+      background: linear-gradient(180deg, var(--surface-hi) 0%, var(--surface) 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .deck-hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--divider);
+    }
+
+    .metric {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .metric-val {
+      font-family: var(--font-sans);
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      color: var(--text);
+    }
+
+    .metric-unit {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .health-block {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+      flex: none;
+    }
+
+    .health-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-2);
+      white-space: nowrap;
+    }
+
+    .seg-bar {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-height: 5px;
+    }
+
+    .seg {
+      width: 18px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .seg.up {
+      background: var(--ok);
+      border-color: transparent;
+    }
+
+    .seg.down {
+      background: var(--bad);
+      border-color: transparent;
+    }
+
+    /* Server module rows */
+    .server-list {
+      display: flex;
+      flex-direction: column;
+      padding: 7px;
+      gap: 5px;
+    }
+
+    .server-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      transition:
+        background-color 0.14s ease,
+        border-color 0.14s ease,
+        transform 0.12s var(--ease-out);
+    }
+
+    .server-row:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-0.5px);
+    }
+
+    .server-row.is-primary {
+      background: linear-gradient(180deg, color-mix(in srgb, var(--accent-bg) 55%, var(--surface-2)) 0%, var(--surface-2) 100%);
+      border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+    }
+
+    .server-row.is-primary:hover {
+      border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+    }
+
+    .srv-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .srv-badge-ic {
+      position: relative;
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+
+    .server-row.is-down .srv-badge-ic {
+      color: var(--bad);
+      border-color: var(--bad-border);
+      background: var(--bad-bg);
+    }
+
+    .srv-status-pin {
+      position: absolute;
+      right: -2px;
+      bottom: -2px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      border: 1.5px solid var(--surface-2);
+    }
+
+    .srv-status-pin.up { background: var(--ok); }
+    .srv-status-pin.down { background: var(--bad); }
+
+    .srv-copy {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      gap: 1px;
+    }
+
+    .srv-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .srv-role {
+      font-size: 10.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .srv-count {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-2);
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+      flex: none;
+    }
+
+    .srv-count.down {
+      color: var(--bad);
+      background: var(--bad-bg);
+      border-color: var(--bad-border);
+    }
+
+    .empty-note {
+      padding: 16px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.55;
+    }
+
+    .empty-note code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text);
+      background: var(--inset);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 2px 6px;
+    }
+
+    /* Tactile Actions */
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .btn-split {
+      display: grid;
+      grid-template-columns: 1.65fr 1fr;
+      gap: 7px;
+    }
+
+    .btn-primary {
+      height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: linear-gradient(180deg, var(--accent-hi) 0%, var(--accent-solid) 100%);
+      color: var(--accent-text);
+      box-shadow: 0 4px 12px rgba(29, 78, 216, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: filter 0.14s ease, transform 0.1s var(--ease-out), box-shadow 0.14s ease;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.07);
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+
+    .btn-primary:active {
+      transform: scale(0.975);
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .btn-sec {
+      height: 33px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 0 8px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--surface-hi) 0%, var(--surface) 100%);
+      box-shadow: var(--shadow-key);
+      color: var(--text-2);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition:
+        background-color 0.14s ease,
+        border-color 0.14s ease,
+        color 0.14s ease,
+        transform 0.1s var(--ease-out);
+    }
+
+    .btn-sec:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .btn-sec:active {
+      transform: scale(0.97);
+    }
+
+    .btn-sec svg,
+    .btn-primary svg {
+      flex: none;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Footer */
+    .foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 2px 0;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
+    .foot span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .server-row,
+      .btn-primary,
+      .btn-sec,
+      .seg,
+      .pill {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon"><img src="icon.png" alt="" /></div>
+        <div class="brand-title">
+          <span class="brand-name">snapgent</span>
+          <span id="ext-ver" class="brand-ver">v4.0</span>
+        </div>
+      </div>
+      <div id="pill" class="pill">
+        <span id="dot" class="dot"></span>
+        <span id="state">Checking…</span>
+      </div>
+    </header>
+
+    <section class="deck" aria-label="Local bridge telemetry">
+      <div class="deck-hero">
+        <div class="metric">
+          <span id="tools-num" class="metric-val">0</span>
+          <span id="tools-unit" class="metric-unit">tools ready</span>
+        </div>
+        <div class="health-block">
+          <span id="srv-summary" class="health-label">0/0 servers</span>
+          <div id="seg-bar" class="seg-bar" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <div id="servers" class="server-list">
+        <div class="empty-note">Checking local bridge…</div>
+      </div>
+    </section>
+
+    <div class="actions">
+      <div class="btn-split">
+        <button id="settings" class="btn-primary" type="button">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="14" rx="3"/>
+            <path d="M8 21h8M12 17v4"/>
+          </svg>
+          <span>Open AI Panel</span>
+        </button>
+        <button id="liveview" class="btn-sec" type="button" title="Open bridge live activity monitor (127.0.0.1:17614)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+          </svg>
+          <span>Live View</span>
+        </button>
+      </div>
+      <div class="btn-row">
+        <button id="reconnect" class="btn-sec" type="button">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m0 0a9 9 0 0 1 9-9m-9 9a9 9 0 0 0 9 9"/>
+          </svg>
+          <span>Reconnect</span>
+        </button>
+        <button id="restart" class="btn-sec" type="button">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"/>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+          <span>Restart</span>
+        </button>
+        <button id="resume" class="btn-sec" type="button">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="6 4 20 12 6 20 6 4"/>
+          </svg>
+          <span>Resume</span>
+        </button>
+      </div>
+    </div>
+
+    <footer class="foot">
+      <span>ws://127.0.0.1:17613</span>
+      <span id="bridge-ver">bridge offline</span>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

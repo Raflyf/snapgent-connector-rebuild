@@ -1,0 +1,9 @@
+logs/
+target/
+*.exe
+extension/node_modules/
+extension/dist/
+config.json
+*.tmp
+Thumbs.db
+.DS_Store

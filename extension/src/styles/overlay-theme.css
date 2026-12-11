@@ -1,0 +1,1006 @@
+/* snapgentV4 - Machined Precision Dock & Adaptive Dark/Light UI Theme.
+   Loaded AFTER overlay.css. All foreground/surface pairings verified >= 4.5:1 WCAG AA. */
+
+:root {
+  --nm-bg: #161920;
+  --nm-surface-hi: #212632;
+  --nm-surface-2: #222733;
+  --nm-surface-hover: #2c3343;
+  --nm-inset-bg: #101318;
+  --nm-border: rgba(255, 255, 255, 0.11);
+  --nm-border-strong: rgba(255, 255, 255, 0.21);
+  --nm-divider: rgba(255, 255, 255, 0.08);
+  --nm-specular: rgba(255, 255, 255, 0.09);
+  --nm-text: #eef1f7;
+  --nm-code: #d7deeb;
+  --nm-muted: #98a3b8;
+  --nm-accent: #7aa7ff;
+  --nm-accent-solid: #1d4ed8;
+  --nm-accent-hi: #2563eb;
+  --nm-accent-bg: rgba(122, 167, 255, 0.14);
+  --nm-ok: #34d399;
+  --nm-ok-track: #047857;
+  --nm-ok-track-hi: #059669;
+  --nm-bad: #f87171;
+  --nm-bad-bg: rgba(248, 113, 113, 0.13);
+  --nm-bad-border: rgba(248, 113, 113, 0.38);
+  --nm-warn: #fbbf24;
+  --nm-warn-bg: rgba(251, 191, 36, 0.12);
+  --nm-warn-border: rgba(251, 191, 36, 0.34);
+  --nm-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --nm-shadow-sm: 0 10px 26px -6px rgba(0, 0, 0, 0.48), inset 0 1px 0 var(--nm-specular);
+  --nm-keycap-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--nm-specular);
+  --nm-backdrop: rgba(8, 10, 14, 0.62);
+  --nm-scroll-thumb: rgba(255, 255, 255, 0.20);
+  --nm-shimmer: rgba(122, 167, 255, 0.14);
+  --nm-sw-knob: #ffffff;
+  --nm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --nm-ease-spring: cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+html.zs-light {
+  --nm-bg: #f4f6fa;
+  --nm-surface-hi: #ffffff;
+  --nm-surface-2: #ffffff;
+  --nm-surface-hover: #eaeff7;
+  --nm-inset-bg: #ebeef5;
+  --nm-border: rgba(15, 23, 42, 0.12);
+  --nm-border-strong: rgba(15, 23, 42, 0.22);
+  --nm-divider: rgba(15, 23, 42, 0.08);
+  --nm-specular: rgba(255, 255, 255, 0.92);
+  --nm-text: #111827;
+  --nm-code: #1e293b;
+  --nm-muted: #4b5565;
+  --nm-accent: #1d4ed8;
+  --nm-accent-solid: #1d4ed8;
+  --nm-accent-hi: #2563eb;
+  --nm-accent-bg: rgba(29, 78, 216, 0.10);
+  --nm-ok: #047857;
+  --nm-ok-track: #047857;
+  --nm-ok-track-hi: #059669;
+  --nm-bad: #b91c1c;
+  --nm-bad-bg: rgba(185, 28, 28, 0.09);
+  --nm-bad-border: rgba(185, 28, 28, 0.30);
+  --nm-warn: #b45309;
+  --nm-warn-bg: rgba(180, 83, 9, 0.10);
+  --nm-warn-border: rgba(180, 83, 9, 0.30);
+  --nm-shadow: 0 14px 36px -8px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  --nm-shadow-sm: 0 8px 22px -6px rgba(15, 23, 42, 0.13), inset 0 1px 0 var(--nm-specular);
+  --nm-keycap-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 var(--nm-specular);
+  --nm-backdrop: rgba(15, 23, 42, 0.36);
+  --nm-scroll-thumb: rgba(15, 23, 42, 0.22);
+  --nm-shimmer: rgba(29, 78, 216, 0.11);
+  --nm-sw-knob: #ffffff;
+}
+
+/* ── Control Dock (#zs-bar) ────────────────────────────────────────────── */
+:root:root #zs-bar,
+:root:root #zs-bar.zs-bar-inline {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-bg) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--nm-shadow-sm);
+  backdrop-filter: none;
+  gap: 7px;
+  padding: 6px 8px 6px 13px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+:root:root #zs-bar.zs-bar-inline.zs-bar-inside,
+:root:root #zs-bar.zs-bar-anchored {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  border-bottom: 1px solid var(--nm-divider);
+}
+
+/* Live tone border highlight when actively engaged */
+:root:root #zs-bar.tone-active:not(.zs-bar-inside):not(.zs-bar-anchored) {
+  border-color: color-mix(in srgb, var(--nm-ok) 45%, var(--nm-border-strong));
+}
+
+/* ── Live State Readout & Hardware Beacon ──────────────────────────────── */
+:root:root #zs-state {
+  color: var(--nm-muted);
+  opacity: 1;
+  font-weight: 500;
+  gap: 8px;
+}
+:root:root #zs-bar:not(.tone-starting) #zs-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--nm-ok);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--nm-ok) 22%, transparent);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+:root:root #zs-bar.tone-active #zs-state::before {
+  background: var(--nm-ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-ok) 28%, transparent);
+}
+:root:root #zs-bar.tone-warn #zs-state::before {
+  background: var(--nm-warn);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--nm-warn) 24%, transparent);
+}
+:root:root #zs-bar.tone-warn #zs-state.zs-state-warn::before {
+  background: var(--nm-bad);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--nm-bad) 24%, transparent);
+}
+:root:root #zs-bar.tone-noagent #zs-state::before {
+  background: transparent;
+  border: 1.5px solid var(--nm-muted);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+:root:root #zs-state b {
+  color: var(--nm-text);
+  font-weight: 600;
+}
+:root:root #zs-state.zs-state-warn,
+:root:root #zs-state.zs-state-warn b {
+  color: var(--nm-bad);
+}
+:root:root #zs-bar.tone-active #zs-state b {
+  color: var(--nm-ok);
+}
+
+/* ── Tactile Keycaps (Target & AI Switcher & Collapse) ─────────────────── */
+:root:root #zs-switch,
+:root:root .zs-target-wrap {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-surface-2) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border);
+  border-radius: 9px;
+  box-shadow: var(--nm-keycap-shadow);
+  filter: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.1s var(--nm-ease-out),
+    box-shadow 0.15s ease;
+}
+:root:root .zs-target-wrap {
+  padding: 0 10px;
+}
+:root:root #zs-switch {
+  padding: 0 10px;
+}
+:root:root #zs-switch:hover,
+:root:root .zs-target-wrap:hover {
+  background: var(--nm-surface-hover);
+  border-color: var(--nm-border-strong);
+}
+:root:root #zs-switch:active,
+:root:root .zs-target-wrap:active {
+  transform: scale(0.975);
+}
+
+:root:root #zs-target-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  color: var(--nm-text);
+}
+:root:root .zs-target-wrap .zs-ctl-ic,
+:root:root #zs-switch .zs-ctl-ic {
+  position: static;
+  right: auto;
+  flex: none;
+  opacity: 0.86;
+  color: var(--nm-accent);
+}
+:root:root .zs-target-wrap .zs-chev,
+:root:root #zs-switch .zs-chev {
+  position: static;
+  right: auto;
+  flex: none;
+  pointer-events: none;
+  opacity: 0.65;
+  transition: transform 0.2s var(--nm-ease-out), opacity 0.15s ease;
+}
+:root:root #zs-bar.zs-target-open .zs-target-wrap {
+  border-color: var(--nm-accent);
+  background: var(--nm-accent-bg);
+}
+:root:root #zs-bar.zs-target-open .zs-target-wrap .zs-chev,
+:root:root #zs-bar.zs-menu-open #zs-switch .zs-chev {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+:root:root #zs-bar.zs-menu-open #zs-switch {
+  border-color: var(--nm-accent);
+  background: var(--nm-accent-bg);
+}
+
+/* Collapse keycap */
+:root:root #zs-bar-hide {
+  width: 28px;
+  height: 28px;
+  color: var(--nm-muted);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+:root:root #zs-bar-hide:hover {
+  background: var(--nm-surface-hover);
+  border-color: var(--nm-border);
+  color: var(--nm-text);
+  box-shadow: none;
+}
+:root:root #zs-bar-hide:active {
+  transform: scale(0.94);
+}
+
+/* ── Tactile Primary Actuator Switch (Start ▶ / Live ✓) ─────────────────── */
+.zs-sw-container {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  zoom: 1;
+}
+
+.zs-sw-toggle {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.zs-sw-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 78px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+  background: linear-gradient(180deg, var(--nm-accent-hi) 0%, var(--nm-accent-solid) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 2px 8px rgba(29, 78, 216, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    background 0.22s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.1s var(--nm-ease-out),
+    opacity 0.2s ease;
+}
+
+.zs-sw-switch:hover {
+  filter: brightness(1.06);
+  box-shadow:
+    0 4px 12px rgba(37, 99, 235, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+.zs-sw-switch:active {
+  transform: scale(0.965);
+}
+
+/* Degraded start mode */
+.zs-sw-container:has(#zs-action[data-kind="start-degraded"]) .zs-sw-switch {
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  box-shadow:
+    0 2px 8px rgba(217, 119, 6, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+.zs-sw-container:has(#zs-action[data-kind="start-degraded"]) .zs-sw-indicator {
+  color: #111827;
+}
+
+/* Checked / Live state */
+.zs-sw-switch:has(.zs-sw-toggle:checked) {
+  background: linear-gradient(180deg, var(--nm-ok-track-hi) 0%, var(--nm-ok-track) 100%);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 2px 8px rgba(4, 120, 87, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  cursor: default;
+}
+.zs-sw-switch:has(.zs-sw-toggle:checked):hover,
+.zs-sw-switch:has(.zs-sw-toggle:checked):active {
+  filter: none;
+  transform: none;
+}
+
+/* Disabled state */
+.zs-sw-container:has(#zs-action:disabled) .zs-sw-switch {
+  background: var(--nm-inset-bg);
+  border-color: var(--nm-border);
+  box-shadow: none;
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+.zs-sw-container:has(#zs-action:disabled) .zs-sw-switch:hover,
+.zs-sw-container:has(#zs-action:disabled) .zs-sw-switch:active {
+  filter: none;
+  transform: none;
+}
+.zs-sw-container:has(#zs-action:disabled) .zs-sw-indicator {
+  color: var(--nm-muted);
+}
+
+/* Starting state stays full contrast */
+.zs-sw-container:has(#zs-action[data-kind="starting"]) .zs-sw-switch {
+  opacity: 1;
+}
+
+/* Attention nudge when user presses Enter on unstarted fresh chat */
+.zs-sw-switch:has(#zs-action.zs-flash) {
+  animation: zs-switch-flash 0.42s ease-in-out 3;
+}
+@keyframes zs-switch-flash {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); box-shadow: 0 0 0 4px rgba(122, 167, 255, 0.48); }
+}
+
+.zs-sw-switch:has(.zs-sw-toggle:focus-visible) {
+  outline: 2px solid var(--nm-accent);
+  outline-offset: 2px;
+}
+
+/* Track text indicators inside switch */
+.zs-sw-indicator {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.2s var(--nm-ease-out);
+}
+.zs-sw-right {
+  right: 10px;
+  opacity: 1;
+  transform: translateX(0);
+}
+.zs-sw-left {
+  left: 11px;
+  opacity: 0;
+  transform: translateX(-4px);
+}
+.zs-sw-toggle:checked ~ .zs-sw-right {
+  opacity: 0;
+  transform: translateX(4px);
+}
+.zs-sw-toggle:checked ~ .zs-sw-left {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Sliding machined thumb */
+.zs-sw-button {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--nm-sw-knob);
+  color: var(--nm-accent-solid);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.34), inset 0 -1px 1px rgba(0, 0, 0, 0.08);
+  transition: transform 0.24s var(--nm-ease-spring), color 0.18s ease;
+}
+.zs-sw-button::before,
+.zs-sw-button::after {
+  content: none;
+}
+.zs-sw-toggle:checked ~ .zs-sw-button {
+  transform: translateX(48px);
+  color: var(--nm-ok-track);
+}
+.zs-sw-container:has(#zs-action:disabled) .zs-sw-button {
+  background: var(--nm-surface-hover);
+  color: var(--nm-muted);
+  box-shadow: none;
+}
+.zs-sw-ic {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  transition: opacity 0.16s ease, transform 0.18s var(--nm-ease-out);
+}
+.zs-sw-ic-play {
+  transform: translateX(0.5px) scale(1);
+  opacity: 1;
+}
+.zs-sw-ic-on {
+  transform: scale(0.75);
+  opacity: 0;
+}
+.zs-sw-toggle:checked ~ .zs-sw-button .zs-sw-ic-play {
+  opacity: 0;
+  transform: scale(0.7);
+}
+.zs-sw-toggle:checked ~ .zs-sw-button .zs-sw-ic-on {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ── Stop Pill Button ───────────────────────────────────────────────────── */
+:root:root #zs-stop {
+  height: 30px;
+  min-width: 72px;
+  padding: 0 12px;
+  gap: 6px;
+  background: var(--nm-bad-bg);
+  color: var(--nm-bad);
+  border: 1px solid var(--nm-bad-border);
+  border-radius: 999px;
+  box-shadow: none;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+:root:root #zs-stop:hover {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+  filter: none;
+}
+:root:root #zs-stop:active {
+  transform: scale(0.965);
+}
+:root:root #zs-stop[data-state="stopping"],
+:root:root #zs-stop[data-state="stopping"]:hover {
+  background: var(--nm-inset-bg);
+  border-color: var(--nm-border);
+  color: var(--nm-muted);
+  opacity: 0.75;
+  transform: none;
+  cursor: progress;
+}
+
+/* ── Keyboard Focus ─────────────────────────────────────────────────────── */
+:root:root #zs-bar button:focus-visible,
+:root:root #zs-menu button:focus-visible,
+:root:root #zs-target-menu button:focus-visible,
+:root:root .zs-banner button:focus-visible,
+:root:root #zs-dot:focus-visible,
+:root:root #zs-unstable:focus-visible {
+  outline: 2px solid var(--nm-accent);
+  outline-offset: 2px;
+}
+
+/* ── Minimized Kinetic Orb Button (#zs-dot) ─────────────────────────────── */
+:root:root #zs-dot {
+  width: 36px;
+  height: 36px;
+  background: var(--nm-bg);
+  color: var(--nm-accent);
+  border: 1px solid var(--nm-border-strong);
+  box-shadow: var(--nm-shadow-sm);
+  overflow: hidden;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s var(--nm-ease-spring);
+}
+:root:root #zs-dot:hover {
+  border-color: var(--nm-accent);
+  box-shadow: var(--nm-shadow);
+  transform: translateY(-2px) scale(1.04);
+}
+:root:root #zs-dot:active {
+  transform: translateY(0) scale(0.96);
+}
+
+#zs-dot .zs-orb {
+  --color-one: #2563eb;
+  --color-two: #60a5fa;
+  --color-three: #818cf8;
+  --color-fore: #38bdf8;
+  --color-five: #e0f2fe;
+  --time-animation: 2.2s;
+  --size: 34px;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.92;
+}
+#zs-dot .zs-sphere {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+  border-radius: 50%;
+  width: var(--size);
+  height: var(--size);
+  background: radial-gradient(circle at 75% 25%, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 65%);
+}
+#zs-dot .zs-sphere::before {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  width: var(--size);
+  height: var(--size);
+  box-shadow:
+    inset calc(var(--size) / -20) calc(var(--size) / -20) calc(var(--size) / 10) var(--color-fore),
+    inset calc(var(--size) / 10) 0 calc(var(--size) / 5) var(--color-three);
+  animation: zs-orb-rotation calc(var(--time-animation) * 2) linear infinite;
+}
+#zs-dot .zs-sphere::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  z-index: -1;
+  width: var(--size);
+  height: var(--size);
+  background: linear-gradient(135deg, var(--color-one) 15%, var(--color-two) 85%);
+}
+#zs-dot .zs-orb-svg {
+  position: absolute;
+  width: var(--size);
+  height: var(--size);
+  opacity: 0.65;
+  animation: zs-orb-rotation calc(var(--time-animation) * 3) linear infinite;
+}
+#zs-dot .zs-orb-svg .zs-orb-shapes circle { fill: var(--color-five); }
+#zs-dot .zs-orb-svg #zs-orb-waves g path { stroke-width: 6px; }
+@keyframes zs-orb-rotation { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+/* ── Unstable Telemetry Tag ─────────────────────────────────────────────── */
+:root:root #zs-unstable {
+  gap: 5px;
+  background: var(--nm-bg);
+  color: var(--nm-warn);
+  border: 1px solid var(--nm-warn-border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  box-shadow: var(--nm-keycap-shadow);
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.25px;
+  opacity: 0.92;
+  transition: opacity 0.15s ease, border-color 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
+}
+:root:root #zs-unstable:hover {
+  background: var(--nm-surface-2);
+  border-color: var(--nm-warn);
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+/* ── Floating Popovers, Target Menu & Modals ────────────────────────────── */
+:root:root #zs-menu,
+:root:root #zs-target-menu,
+:root:root .zs-mcp-pop-card,
+:root:root #zs-setup,
+:root:root .zs-shot {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-bg) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--nm-shadow);
+}
+:root:root #zs-menu,
+:root:root #zs-target-menu {
+  backdrop-filter: blur(12px);
+  animation: zs-pop-menu 0.22s var(--nm-ease-out);
+}
+@keyframes zs-pop-menu {
+  from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+:root:root #zs-mcp-pop {
+  background: var(--nm-backdrop);
+  backdrop-filter: blur(4px);
+}
+:root:root .zs-menu-head,
+:root:root .zs-mcp-pop-head,
+:root:root #zs-setup-head,
+:root:root .zs-shot-hdr {
+  border-bottom: 1px solid var(--nm-divider);
+}
+:root:root .zs-menu-sec + .zs-menu-sec {
+  border-top: 1px solid var(--nm-divider);
+}
+:root:root .zs-menu-logo,
+:root:root .zs-mcp-pop-head,
+:root:root #zs-setup-logo,
+:root:root .zs-shot-ttl {
+  color: var(--nm-text);
+}
+:root:root .zs-menu-tag {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 10px;
+  color: var(--nm-muted);
+}
+:root:root .zs-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+:root:root .zs-sec-label span,
+:root:root .zs-menu-note,
+:root:root .zs-mcp-pop-note,
+:root:root .zs-mcp-row-meta,
+:root:root .zs-site-host,
+:root:root .zs-mcp-url,
+:root:root #zs-setup-tag,
+:root:root #zs-setup-sub,
+:root:root #zs-set-status,
+:root:root #zs-mcp-status {
+  color: var(--nm-muted);
+}
+:root:root .zs-site-name > span:first-child,
+:root:root .zs-mcp-row-name,
+:root:root .zs-mcp-name,
+:root:root .zs-site-opt,
+:root:root #zs-setup-steps li {
+  color: var(--nm-text);
+}
+
+/* Custom scrollbars */
+:root:root #zs-menu,
+:root:root #zs-target-menu,
+:root:root .zs-chip-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--nm-scroll-thumb) transparent;
+}
+:root:root #zs-menu::-webkit-scrollbar,
+:root:root #zs-target-menu::-webkit-scrollbar,
+:root:root .zs-chip-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+:root:root #zs-menu::-webkit-scrollbar-thumb,
+:root:root #zs-target-menu::-webkit-scrollbar-thumb,
+:root:root .zs-chip-body::-webkit-scrollbar-thumb {
+  background: var(--nm-scroll-thumb);
+  border-radius: 999px;
+}
+:root:root #zs-menu::-webkit-scrollbar-track,
+:root:root #zs-target-menu::-webkit-scrollbar-track,
+:root:root .zs-chip-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Tactile AI site keycaps inside Switch AI grid */
+:root:root .zs-site-grid {
+  gap: 6px;
+}
+:root:root .zs-site-opt {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+:root:root button.zs-site-opt {
+  background: color-mix(in srgb, var(--nm-surface-2) 55%, transparent);
+  border-color: var(--nm-border);
+}
+:root:root button.zs-site-opt:hover,
+:root:root .zs-mcp-row:hover {
+  background: var(--nm-surface-hover);
+  border-color: var(--nm-border-strong);
+  box-shadow: none;
+}
+:root:root button.zs-site-opt:active {
+  transform: scale(0.98);
+}
+:root:root .zs-site-here,
+:root:root .zs-target-cur {
+  background: var(--nm-accent-bg);
+  border-color: color-mix(in srgb, var(--nm-accent) 45%, transparent);
+  box-shadow: none;
+}
+:root:root .zs-site-go { color: var(--nm-accent); }
+:root:root .zs-site-badge {
+  color: var(--nm-ok);
+  background: color-mix(in srgb, var(--nm-ok) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nm-ok) 32%, transparent);
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+:root:root .zs-skill-row.zs-skill-dim:hover { background: transparent; box-shadow: none; }
+
+:root:root .zs-gear,
+:root:root .zs-mcp-pop-close,
+:root:root .zs-shot-x,
+:root:root .zs-mcp-remove {
+  color: var(--nm-muted);
+  opacity: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+:root:root .zs-gear:hover,
+:root:root .zs-mcp-pop-close:hover,
+:root:root .zs-shot-x:hover,
+:root:root .zs-mcp-remove:hover {
+  background: var(--nm-surface-hover);
+  color: var(--nm-text);
+  box-shadow: none;
+}
+
+/* Menu row switches */
+:root:root .zs-mcp-toggle {
+  background: var(--nm-inset-bg);
+  border: 1px solid var(--nm-border-strong);
+  box-shadow: none;
+}
+:root:root .zs-mcp-toggle::after {
+  background: var(--nm-sw-knob);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+:root:root .zs-mcp-check:checked + .zs-mcp-toggle {
+  background: var(--nm-ok-track);
+  border-color: var(--nm-ok-track-hi);
+}
+:root:root .zs-mcp-check:checked + .zs-mcp-toggle::after {
+  background: #ffffff;
+}
+:root:root .zs-mcp-check:focus-visible + .zs-mcp-toggle { outline-color: var(--nm-accent); }
+:root:root .zs-mcp-pop-card #zs-bg-sessions,
+:root:root .zs-mcp-pop-card #zs-remote-commands {
+  accent-color: var(--nm-accent);
+}
+
+/* Inputs & secondary buttons */
+:root:root #zs-set-text,
+:root:root .zs-mcp-field,
+:root:root .zs-setup-copy-row input {
+  background: var(--nm-inset-bg);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border);
+  box-shadow: none;
+}
+:root:root #zs-set-text:focus,
+:root:root .zs-mcp-field:focus {
+  border-color: var(--nm-accent);
+  outline: 2px solid var(--nm-accent-bg);
+}
+
+:root:root #zs-set-save,
+:root:root #zs-mcp-add,
+:root:root #zs-setup-copy,
+:root:root #zs-setup-dismiss {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-surface-2) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border);
+  box-shadow: var(--nm-keycap-shadow);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+:root:root #zs-set-save:hover,
+:root:root #zs-mcp-add:hover,
+:root:root #zs-setup-copy:hover,
+:root:root #zs-setup-dismiss:hover {
+  background: var(--nm-surface-hover);
+  border-color: var(--nm-border-strong);
+  color: var(--nm-accent);
+}
+:root:root #zs-set-save:active,
+:root:root #zs-mcp-add:active,
+:root:root #zs-setup-copy:active,
+:root:root #zs-setup-dismiss:active {
+  transform: scale(0.98);
+}
+
+:root:root .zs-mcp-item {
+  background: var(--nm-surface-2);
+  border: 1px solid var(--nm-border);
+  box-shadow: none;
+  border-radius: 10px;
+}
+:root:root .zs-mcp-item-primary {
+  background: var(--nm-inset-bg);
+  border-color: var(--nm-border-strong);
+}
+:root:root .zs-mcp-sep { background: var(--nm-divider); }
+:root:root #zs-setup-steps code {
+  background: var(--nm-inset-bg);
+  color: var(--nm-code);
+  border: 1px solid var(--nm-border);
+  box-shadow: none;
+}
+:root:root #zs-setup-steps li + li { border-top-color: var(--nm-divider); }
+:root:root #zs-setup-steps li::before { color: var(--nm-muted); }
+
+/* ── Tool Execution Chips (Machined Telemetry Cards) ────────────────────── */
+:root:root:root .zs-chip:not(.result),
+html:not(.zs-site-chatgpt) .zs-chip.result {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-bg) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border);
+  border-radius: 12px;
+  box-shadow: var(--nm-keycap-shadow);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+:root:root:root .zs-chip:not(.result):hover,
+html:not(.zs-site-chatgpt) .zs-chip.result:hover {
+  background: linear-gradient(180deg, var(--nm-surface-hover) 0%, var(--nm-surface-2) 100%);
+  border-color: var(--nm-border-strong);
+}
+
+:root:root:root .zs-chip:not(.result) .zs-chip-head,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-head {
+  padding: 7px 12px 7px 9px;
+  gap: 9px;
+}
+
+/* Framed icon housing inside every non-ChatGPT-bubble chip */
+:root:root:root .zs-chip:not(.result) .zs-chip-ic,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-ic {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cat) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cat) 28%, transparent);
+}
+:root:root:root .zs-chip:not(.result) .zs-chip-ic svg,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-ic svg {
+  width: 13px;
+  height: 13px;
+}
+
+:root:root:root .zs-chip:not(.result) .zs-chip-tx,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-tx {
+  color: var(--nm-text);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+:root:root:root .zs-chip:not(.result) .zs-chip-dt,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-dt {
+  color: var(--nm-muted);
+  opacity: 1;
+  font-variant-numeric: tabular-nums;
+}
+:root:root:root .zs-chip:not(.result) .zs-chip-cv,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-cv {
+  color: var(--nm-muted);
+  opacity: 0.85;
+  transition: transform 0.2s var(--nm-ease-out);
+}
+:root:root:root .zs-chip.done { --cat: var(--nm-ok); }
+:root:root:root .zs-chip.result { --cat: var(--nm-accent); }
+:root:root:root .zs-chip.sys { --cat: var(--nm-muted); }
+:root:root:root .zs-chip.err {
+  --cat: var(--nm-bad);
+  color: var(--nm-bad);
+  border-color: var(--nm-bad-border);
+}
+:root:root:root .zs-chip.run:not(.result) {
+  --cat: var(--nm-accent);
+  background-color: var(--nm-bg);
+  background-image: linear-gradient(90deg, transparent 0%, var(--nm-shimmer) 50%, transparent 100%);
+  background-repeat: repeat;
+  background-size: 210px 100%;
+  border-color: color-mix(in srgb, var(--nm-accent) 42%, var(--nm-border));
+  box-shadow: var(--nm-keycap-shadow);
+}
+:root:root:root .zs-chip:not(.result) .zs-chip-body,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-body {
+  background: var(--nm-inset-bg);
+  border-top: 1px solid var(--nm-divider);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+:root:root:root .zs-chip:not(.result) .zs-chip-body pre,
+html:not(.zs-site-chatgpt) .zs-chip.result .zs-chip-body pre {
+  color: var(--nm-code);
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 10px 14px;
+}
+
+:root:root .zs-spin,
+:root:root .zs-mcp-spin {
+  border-color: var(--nm-border-strong);
+  border-top-color: var(--nm-accent);
+}
+
+/* ── Toast & Alert Banners ──────────────────────────────────────────────── */
+:root:root .zs-toast {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-surface-2) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border-strong);
+  border-radius: 999px;
+  padding: 8px 16px;
+  box-shadow: var(--nm-shadow);
+  backdrop-filter: blur(8px);
+  font-weight: 500;
+}
+:root:root .zs-banner {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-bg) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--nm-shadow);
+}
+:root:root .zs-banner.limit,
+:root:root .zs-banner.warn {
+  border-left: 1px solid var(--nm-warn-border);
+  border-color: var(--nm-warn-border);
+}
+:root:root .zs-banner-t { color: var(--nm-warn); font-weight: 700; }
+:root:root .zs-banner-m { color: var(--nm-muted); }
+:root:root .zs-banner-acts button {
+  background: linear-gradient(180deg, var(--nm-surface-hi) 0%, var(--nm-surface-2) 100%);
+  color: var(--nm-text);
+  border: 1px solid var(--nm-border);
+  border-radius: 9px;
+  box-shadow: var(--nm-keycap-shadow);
+}
+:root:root .zs-banner-acts button:hover {
+  background: var(--nm-surface-hover);
+  border-color: var(--nm-border-strong);
+  color: var(--nm-accent);
+}
+:root:root .zs-banner-acts .zs-banner-x { color: var(--nm-muted); }
+
+/* ── Composer Cover ─────────────────────────────────────────────────────── */
+:root:root #zs-input-cover {
+  color: var(--nm-muted);
+  gap: 9px;
+}
+:root:root #zs-input-cover .zs-cover-main {
+  color: var(--nm-text);
+}
+
+/* ── Responsive Tuning (<560px) ─────────────────────────────────────────── */
+@media (max-width: 560px) {
+  :root:root #zs-bar {
+    gap: 5px;
+    padding: 6px 8px;
+  }
+  .zs-sw-switch {
+    width: 72px;
+    height: 28px;
+  }
+  .zs-sw-button {
+    width: 20px;
+    height: 20px;
+  }
+  .zs-sw-toggle:checked ~ .zs-sw-button {
+    transform: translateX(44px);
+  }
+}
+
+/* ── Accessibility: Reduced Motion ──────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  #zs-dot .zs-sphere::before,
+  #zs-dot .zs-orb-svg,
+  :root:root:root .zs-chip.run:not(.result),
+  .zs-sw-switch:has(#zs-action.zs-flash),
+  :root:root #zs-menu,
+  :root:root #zs-target-menu {
+    animation: none !important;
+  }
+  .zs-sw-switch,
+  .zs-sw-button,
+  .zs-sw-indicator,
+  .zs-sw-ic,
+  :root:root #zs-switch,
+  :root:root .zs-target-wrap,
+  :root:root .zs-chev {
+    transition: none !important;
+  }
+}

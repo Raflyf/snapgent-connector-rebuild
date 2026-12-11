@@ -1,0 +1,16 @@
+{
+  "name": "snapgent-extension",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run build"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.33",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

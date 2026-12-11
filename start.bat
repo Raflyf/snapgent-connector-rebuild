@@ -1,0 +1,52 @@
+@echo off
+setlocal enabledelayedexpansion
+chcp 65001 >nul
+title SnapgentV4 Bridge (Rust)
+cd /d "%~dp0"
+
+if not exist "%~dp0logs" mkdir "%~dp0logs" >nul 2>nul
+
+if not exist "%~dp0bridge.exe" (
+    echo.
+    echo   ERROR: bridge.exe not found next to start.bat.
+    echo   Run build-all.ps1 first to build the Rust binaries.
+    echo.
+    pause
+    exit /b 1
+)
+
+echo.
+echo   Configuring MCP servers...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-config.ps1"
+if errorlevel 1 (
+    echo.
+    echo   ERROR: Failed to configure MCP servers.
+    pause
+    exit /b 1
+)
+
+set "OLDPID="
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr :17613 ^| findstr LISTENING 2^>nul') do (
+    set "OLDPID=%%a"
+)
+if defined OLDPID (
+    echo   Replacing previous bridge ^(pid !OLDPID!^) on port 17613...
+    taskkill /F /T /PID !OLDPID! >nul 2>nul
+    timeout /t 1 /nobreak >nul
+)
+
+echo.
+echo   +--------------------------------------------------+
+echo   ^| SnapgentV4 Rust Bridge is running.               ^|
+echo   ^| Keep this window open while using the extension. ^|
+echo   ^| Live view: http://127.0.0.1:17614/               ^|
+echo   +--------------------------------------------------+
+echo.
+
+"%~dp0bridge.exe"
+set "BRIDGE_EXIT=%errorlevel%"
+if not "%BRIDGE_EXIT%"=="0" (
+    echo   Bridge exited with code %BRIDGE_EXIT%.
+    pause
+)
+exit /b %BRIDGE_EXIT%
