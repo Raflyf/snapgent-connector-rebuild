@@ -1274,12 +1274,14 @@ var ZSOverlay: Record<string, any> = (() => {
     // Host popups (model pickers, menus, dialogs, popovers) that open over the
     // composer band must not sit under our max-z-index bar. Checked ~7x/sec and
     // only against the band the bar occupies, so persistent sidebars never match.
-    const POPUP_SEL = '[role="menu"],[role="listbox"],[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog[open],[data-radix-popper-content-wrapper],[data-radix-menu-content],[data-state="open"][role],[class*="popover" i],[class*="popup" i][class*="menu" i],[class*="dropdown" i][class*="menu" i],[class*="Modal_"]';
+    const POPUP_SEL = '[role="menu"],[role="listbox"],[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog[open],[data-radix-popper-content-wrapper]';
     let popupCheckAt = 0;
     let popupCover = false;
     function hostPopupOverBar() {
+      // Never fight our own dropdowns: while one is open the user is mid-click.
+      if ((menuEl && !menuEl.hidden) || (targetMenuEl && !targetMenuEl.hidden)) return false;
       const now = Date.now();
-      if (now - popupCheckAt < 140) return popupCover;
+      if (now - popupCheckAt < 300) return popupCover;
       popupCheckAt = now;
       popupCover = false;
       try {
@@ -1294,7 +1296,7 @@ var ZSOverlay: Record<string, any> = (() => {
           const r = el.getBoundingClientRect();
           if (r.width < 60 || r.height < 40) continue;
           const cs = getComputedStyle(el);
-          if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") continue;
+          if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0" || el.getAttribute("aria-hidden") === "true") continue;
           if (r.left < band.right && r.right > band.left && r.top < band.bottom && r.bottom > band.top) {
             popupCover = true;
             break;
@@ -1356,7 +1358,6 @@ var ZSOverlay: Record<string, any> = (() => {
         bar.style.display = "none";
         clearAnchorPad();
         if (menuEl) menuEl.hidden = true;
-        if (targetMenuEl) targetMenuEl.hidden = true;
         return;
       }
 
