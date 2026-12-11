@@ -11,6 +11,11 @@ pub const SUPPORTED_PRODUCTS: &[&str] = &[
     "VSCodium",
     "Antigravity IDE",
     "Antigravity",
+    "Cursor",
+    "Windsurf",
+    "Trae",
+    "Kiro",
+    "Positron",
 ];
 
 #[cfg(windows)]
@@ -20,6 +25,36 @@ const WIN_PRODUCT_PROCESSES: &[(&str, &[&str])] = &[
     ("vscodium.exe", &["VSCodium"]),
     ("antigravity ide.exe", &["Antigravity IDE", "Antigravity"]),
     ("antigravity.exe", &["Antigravity", "Antigravity IDE"]),
+    ("cursor.exe", &["Cursor"]),
+    ("windsurf.exe", &["Windsurf"]),
+    ("trae.exe", &["Trae"]),
+    ("kiro.exe", &["Kiro"]),
+    ("positron.exe", &["Positron"]),
+];
+
+#[cfg(windows)]
+const WIN_JETBRAINS_PROCESSES: &[(&str, &[&str])] = &[
+    ("idea64.exe", &["IntelliJIdea", "IdeaIC"]),
+    ("idea.exe", &["IntelliJIdea", "IdeaIC"]),
+    ("pycharm64.exe", &["PyCharm", "PyCharmCE"]),
+    ("pycharm.exe", &["PyCharm", "PyCharmCE"]),
+    ("webstorm64.exe", &["WebStorm"]),
+    ("webstorm.exe", &["WebStorm"]),
+    ("phpstorm64.exe", &["PhpStorm"]),
+    ("phpstorm.exe", &["PhpStorm"]),
+    ("clion64.exe", &["CLion"]),
+    ("clion.exe", &["CLion"]),
+    ("goland64.exe", &["GoLand"]),
+    ("goland.exe", &["GoLand"]),
+    ("rustrover64.exe", &["RustRover"]),
+    ("rustrover.exe", &["RustRover"]),
+    ("rider64.exe", &["Rider"]),
+    ("rider.exe", &["Rider"]),
+    ("datagrip64.exe", &["DataGrip"]),
+    ("datagrip.exe", &["DataGrip"]),
+    ("rubymine64.exe", &["RubyMine"]),
+    ("rubymine.exe", &["RubyMine"]),
+    ("studio64.exe", &["AndroidStudio"]),
 ];
 
 #[cfg(windows)]
@@ -134,7 +169,10 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
     }
 
     #[cfg(windows)]
-    let active_products: Option<HashSet<&'static str>> = {
+    let (active_products, active_jetbrains): (
+        Option<HashSet<&'static str>>,
+        Option<Vec<&'static str>>,
+    ) = {
         let procs = running_process_names()?;
         let mut matched = HashSet::new();
         for &(proc_name, products) in WIN_PRODUCT_PROCESSES {
@@ -142,14 +180,23 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
                 matched.extend(products.iter().copied());
             }
         }
-        if matched.is_empty() {
+        let mut jb_prefixes = Vec::new();
+        for &(proc_name, prefixes) in WIN_JETBRAINS_PROCESSES {
+            if procs.contains(proc_name) {
+                jb_prefixes.extend_from_slice(prefixes);
+            }
+        }
+        if matched.is_empty() && jb_prefixes.is_empty() {
             return None;
         }
-        Some(matched)
+        (Some(matched), Some(jb_prefixes))
     };
 
     #[cfg(not(windows))]
-    let active_products: Option<HashSet<&'static str>> = None;
+    let (active_products, active_jetbrains): (
+        Option<HashSet<&'static str>>,
+        Option<Vec<&'static str>>,
+    ) = (None, None);
 
     let paths: Vec<PathBuf> = storage_paths()
         .into_iter()
@@ -175,7 +222,172 @@ pub fn active_workspace_folder() -> Option<PathBuf> {
             return Some(folder);
         }
     }
+
+    let check_jetbrains = match &active_jetbrains {
+        Some(prefixes) => !prefixes.is_empty(),
+        None => true,
+    };
+    if check_jetbrains {
+        let prefixes = active_jetbrains.as_deref().unwrap_or(&[]);
+        for xml_path in jetbrains_recent_projects_paths(prefixes) {
+            let Ok(raw) = fs::read_to_string(&xml_path) else {
+                continue;
+            };
+            if let Some(folder) = extract_jetbrains_project_from_xml(&raw) {
+                return Some(folder);
+            }
+        }
+    }
+
     None
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        env::var("USERPROFILE")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+    }
+}
+
+fn jetbrains_config_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    #[cfg(windows)]
+    if let Ok(appdata) = env::var("APPDATA") {
+        let base = PathBuf::from(appdata);
+        roots.push(base.join("JetBrains"));
+        roots.push(base.join("Google"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = env::var("HOME") {
+        let base = PathBuf::from(home).join("Library").join("Application Support");
+        roots.push(base.join("JetBrains"));
+        roots.push(base.join("Google"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let config = env::var("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                PathBuf::from(env::var("HOME").unwrap_or_default()).join(".config")
+            });
+        roots.push(config.join("JetBrains"));
+        roots.push(config.join("Google"));
+    }
+    roots
+}
+
+fn jetbrains_recent_projects_paths(prefixes: &[&str]) -> Vec<PathBuf> {
+    let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for root in jetbrains_config_roots() {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let dir_name = entry.file_name();
+            let dir_str = dir_name.to_string_lossy();
+            if !prefixes.is_empty() && !prefixes.iter().any(|p| dir_str.starts_with(p)) {
+                continue;
+            }
+            let xml = entry.path().join("options").join("recentProjects.xml");
+            if let Ok(meta) = fs::metadata(&xml)
+                && meta.is_file()
+            {
+                let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                candidates.push((mtime, xml));
+            }
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().map(|(_, p)| p).collect()
+}
+
+fn unescape_xml_attr(raw: &str) -> String {
+    raw.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    let needle = format!("{attr}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn expand_jetbrains_path(raw: &str, home: Option<&Path>) -> PathBuf {
+    let decoded = unescape_xml_attr(raw.trim());
+    if let Some(h) = home
+        && let Some(tail) = decoded.strip_prefix("$USER_HOME$")
+    {
+        let rel = tail.trim_start_matches(['/', '\\']);
+        return if rel.is_empty() {
+            h.to_path_buf()
+        } else {
+            h.join(rel)
+        };
+    }
+    PathBuf::from(decoded)
+}
+
+pub fn extract_jetbrains_project_from_xml(xml: &str) -> Option<PathBuf> {
+    extract_jetbrains_project_with_home(xml, user_home_dir().as_deref())
+}
+
+fn extract_jetbrains_project_with_home(xml: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let mut ranked: Vec<(bool, u64, PathBuf)> = Vec::new();
+    let mut pos = 0;
+
+    while let Some(rel_start) = xml[pos..].find("<entry ") {
+        let entry_start = pos + rel_start;
+        let Some(rel_end) = xml[entry_start..].find("</entry>") else {
+            break;
+        };
+        let block = &xml[entry_start..entry_start + rel_end];
+        pos = entry_start + rel_end + "</entry>".len();
+
+        let Some(tag_end) = block.find('>') else {
+            continue;
+        };
+        let Some(key_raw) = extract_xml_attr(&block[..tag_end], "key") else {
+            continue;
+        };
+        let cand_path = expand_jetbrains_path(key_raw, home);
+        let Some(canon) = canonical_clean(&cand_path) else {
+            continue;
+        };
+        if !canon.is_dir() {
+            continue;
+        }
+
+        let is_opened = block.contains("opened=\"true\"");
+        let ts = block
+            .find("projectOpenTimestamp")
+            .and_then(|idx| {
+                let slice = &block[idx..];
+                let line_end = slice.find('>').unwrap_or(slice.len());
+                extract_xml_attr(&slice[..line_end], "value")
+            })
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+
+        ranked.push((is_opened, ts, canon));
+    }
+
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    ranked.into_iter().next().map(|(_, _, p)| p)
 }
 
 fn product_name_from_storage(storage_path: &Path) -> Option<&str> {
@@ -360,4 +572,101 @@ fn strip_prefix_ci<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
     }
     #[cfg(not(windows))]
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("snapgent_ws_{label}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        canonical_clean(&dir).unwrap_or(dir)
+    }
+
+    #[test]
+    fn extract_folder_from_storage_reads_last_active_and_opened() {
+        let root = temp_dir("storage");
+        let p1 = root.join("proj1");
+        let p2 = root.join("proj2");
+        fs::create_dir_all(&p1).unwrap();
+        fs::create_dir_all(&p2).unwrap();
+
+        let to_uri = |p: &Path| {
+            let s = p.to_string_lossy().replace('\\', "/");
+            if s.starts_with('/') {
+                format!("file://{s}")
+            } else {
+                format!("file:///{s}")
+            }
+        };
+
+        let data = json!({
+            "windowsState": {
+                "lastActiveWindow": { "folder": to_uri(&p1) },
+                "openedWindows": [{ "folder": to_uri(&p2) }]
+            }
+        });
+        assert_eq!(extract_folder_from_storage(&data), Some(p1));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_jetbrains_project_prefers_opened_then_latest_timestamp() {
+        let root = temp_dir("jetbrains");
+        let old_closed = root.join("old-closed");
+        let newer_closed = root.join("newer-closed");
+        let open_proj = root.join("open-proj");
+        fs::create_dir_all(&old_closed).unwrap();
+        fs::create_dir_all(&newer_closed).unwrap();
+        fs::create_dir_all(&open_proj).unwrap();
+
+        let xml = format!(
+            r#"<application>
+  <component name="RecentProjectsManager">
+    <option name="additionalInfo">
+      <map>
+        <entry key="{}">
+          <value>
+            <RecentProjectMetaInfo projectWorkspaceId="1">
+              <option name="projectOpenTimestamp" value="1000" />
+            </RecentProjectMetaInfo>
+          </value>
+        </entry>
+        <entry key="$USER_HOME$/open-proj">
+          <value>
+            <RecentProjectMetaInfo opened="true" projectWorkspaceId="2">
+              <option name="projectOpenTimestamp" value="2000" />
+            </RecentProjectMetaInfo>
+          </value>
+        </entry>
+        <entry key="{}">
+          <value>
+            <RecentProjectMetaInfo projectWorkspaceId="3">
+              <option name="projectOpenTimestamp" value="9999" />
+            </RecentProjectMetaInfo>
+          </value>
+        </entry>
+      </map>
+    </option>
+  </component>
+</application>"#,
+            old_closed.display(),
+            newer_closed.display()
+        );
+
+        assert_eq!(
+            extract_jetbrains_project_with_home(&xml, Some(&root)),
+            Some(open_proj)
+        );
+
+        let closed_only = xml.replace("opened=\"true\"", "");
+        assert_eq!(
+            extract_jetbrains_project_with_home(&closed_only, Some(&root)),
+            Some(newer_closed)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }

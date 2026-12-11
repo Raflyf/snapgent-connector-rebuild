@@ -878,7 +878,7 @@ pub fn catalog() -> Value {
         })
     };
     Value::Array(vec![
-        tool("get_workspace_info", "Get the active VS Code / Antigravity IDE workspace name, path, and Git status.", json!({}), &[]),
+        tool("get_workspace_info", "Get the active IDE (VS Code, Antigravity, Cursor, Windsurf, Trae, Kiro, JetBrains) workspace name, path, and Git status.", json!({}), &[]),
         tool("get_project_info", "Inspect common project manifests and package scripts.", json!({}), &[]),
         tool("list_dir", "List files and folders in the workspace.", json!({"path": s}), &[]),
         tool("list_tree", "List a bounded tree of workspace files and folders.", json!({"path": s, "max_depth": {"type": "integer", "minimum": 0, "maximum": 8}}), &[]),

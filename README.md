@@ -13,7 +13,7 @@ Native Rust and TypeScript rebuild of [herdodp/snapgent-connector](https://githu
   - Concurrent stdio MCP server multiplexer (up to 32 concurrent requests), per-connection replay/duplicate-call guard, server isolation, and auto-restart monitor.
 - **`crates/snapgent-vscode-mcp` -> `vscode_mcp.exe`**
   - Native Rust stdio MCP server implementing 28 workspace tools (file operations, atomic `apply_patch`, search, symbol outline, Git, safe project scripts, and commands).
-  - Native Win32 process detection (`CreateToolhelp32Snapshot`, zero `tasklist.exe` subprocess spawning) supporting **VS Code**, **VS Code Insiders**, **VSCodium**, and **Antigravity IDE**, plus `ZS_WORKSPACE` / `VSCODE_WORKSPACE` overrides.
+  - Native Win32 process detection (`CreateToolhelp32Snapshot`, zero `tasklist.exe` subprocess spawning) supporting **VS Code**, **VS Code Insiders**, **VSCodium**, **Antigravity IDE**, **Cursor**, **Windsurf**, **Trae**, **Kiro**, **Positron**, and **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, PhpStorm, CLion, GoLand, RustRover, Rider, DataGrip, RubyMine, Android Studio), plus `ZS_WORKSPACE` / `VSCODE_WORKSPACE` overrides for headless use or other editors such as Zed.
 - **`extension/` -> `extension/dist/`**
   - Manifest V3 browser extension (Chromium and Firefox 128+) written in TypeScript and bundled with `esbuild`.
   - Supports 13 AI web interfaces: ChatGPT, Claude, DeepSeek, Gemini, Grok, Kimi, GLM (`chat.z.ai`), Qwen, Qwen Coder, Arena, Meta AI, Ptero, and Mistral.
@@ -47,13 +47,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-all.ps1
 2. Load the unpacked extension from `extension/dist`:
    - **Chrome / Edge / Brave**: Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `extension\dist`.
    - **Firefox**: Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `extension\dist\manifest.json`.
-3. Open a project in **VS Code**, **VS Code Insiders**, **VSCodium**, or **Antigravity IDE**.
+3. Open a project in **VS Code**, **VS Code Insiders**, **VSCodium**, **Antigravity IDE**, **Cursor**, **Windsurf**, **Trae**, **Kiro**, **Positron**, or a **JetBrains IDE** (or set `ZS_WORKSPACE` to run without an IDE).
 4. Open any supported AI web chat, open the **snapgentV4** extension popup, and start your session.
 5. Optional: monitor live tool activity at `http://127.0.0.1:17614/`.
 
 ## Configuration
 
-`setup-config.ps1` automatically writes `config.json` with the local `vscode_mcp.exe` server and optionally registers locally installed MCP servers if detected on your machine (such as Roblox Studio MCP, FigCraft, REA, or Word MCP).
+`setup-config.ps1` (called automatically by `start.bat`) writes `config.json` with `vscode_mcp.exe`, prints currently active IDEs and agent apps, and auto-registers:
+- **Active MCP-capable CLI harnesses** when running when `start.bat` launches (or always when `ZS_AUTO_HARNESSES=1` / `-IncludeInstalledHarnesses` is set): **Claude Code** (`claude mcp serve`) and **Codex CLI** (`codex mcp-server`).
+- **Optional local MCP servers** if installed on your machine: **Roblox Studio MCP**, **FigCraft**, **REA**, and **Word MCP**.
 
 You can also customize `config.json` manually:
 
@@ -78,6 +80,7 @@ You can also customize `config.json` manually:
 | `ZS_BRIDGE_ROOT` | Executable dir | Override directory containing `config.json` and `logs/` |
 | `ZS_BRIDGE_EXTRA_ORIGINS` | Empty | Comma-separated additional allowed WebSocket `Origin` values |
 | `ZS_WORKSPACE` / `VSCODE_WORKSPACE` | Auto-detected | Explicitly set the workspace directory for `vscode_mcp.exe` |
+| `ZS_AUTO_HARNESSES` | `0` | Set to `1` to register installed `claude` / `codex` CLI MCP servers even when not currently running |
 
 ## Workspace MCP Tools (28)
 

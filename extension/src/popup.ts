@@ -25,7 +25,9 @@ const DEFAULT_AI_URL = "https://gemini.google.com/app";
 const LIVE_VIEW_URL = "http://127.0.0.1:17614/";
 
 const SERVER_META: Record<string, { title: string; role: string }> = {
-  vscode: { title: "Antigravity / VS Code", role: "Local workspace & terminal" },
+  vscode: { title: "IDE Workspace", role: "Antigravity / VS Code / Cursor / JetBrains" },
+  claude: { title: "Claude Code", role: "CLI agent harness (MCP server)" },
+  codex: { title: "Codex CLI", role: "CLI agent harness (MCP server)" },
   figcraft: { title: "FigCraft", role: "Design & canvas automation" },
   rea: { title: "REA", role: "Reverse engineering suite" },
   word: { title: "Word", role: "DOCX document server" },

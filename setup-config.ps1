@@ -1,6 +1,7 @@
 param(
     [string]$RobloxVersionsPath = (Join-Path $env:LOCALAPPDATA "Roblox\Versions"),
-    [string]$ConfigPath = (Join-Path $PSScriptRoot "config.json")
+    [string]$ConfigPath = (Join-Path $PSScriptRoot "config.json"),
+    [switch]$IncludeInstalledHarnesses = ($env:ZS_AUTO_HARNESSES -eq "1")
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +16,61 @@ function Set-ConfigProperty {
         $Object.$Name = $Value
     } else {
         $Object | Add-Member -MemberType NoteProperty -Name $Name -Value $Value
+    }
+}
+
+function Get-RunningProcessSnapshot {
+    try {
+        return @(Get-CimInstance Win32_Process -Property Name, CommandLine -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{
+                Name        = if ($_.Name) { $_.Name.ToLowerInvariant() } else { "" }
+                CommandLine = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant() } else { "" }
+            }
+        })
+    } catch {
+        return @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
+            [pscustomobject]@{
+                Name        = if ($_.ProcessName) { ($_.ProcessName + ".exe").ToLowerInvariant() } else { "" }
+                CommandLine = ""
+            }
+        })
+    }
+}
+
+function Test-ProcessRunning {
+    param(
+        [object[]]$Processes,
+        [string[]]$ExeNames,
+        [string]$CmdPattern = ""
+    )
+    foreach ($p in $Processes) {
+        if ($ExeNames -contains $p.Name) {
+            return $true
+        }
+        if ($CmdPattern -and $p.CommandLine -and ($p.CommandLine -match $CmdPattern)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function New-McpCommandEntry {
+    param(
+        [string]$CommandPath,
+        [string[]]$Arguments
+    )
+    $ext = [System.IO.Path]::GetExtension($CommandPath).ToLowerInvariant()
+    if ($ext -eq ".cmd" -or $ext -eq ".bat") {
+        return [pscustomobject]@{
+            command = "cmd.exe"
+            args    = @("/c", $CommandPath) + $Arguments
+            env     = [pscustomobject]@{}
+        }
+    }
+    return [pscustomobject]@{
+        command = $CommandPath
+        args    = $Arguments
+        env     = [pscustomobject]@{}
     }
 }
 
@@ -40,7 +96,76 @@ $vscodeServer = [pscustomobject]@{
     env     = [pscustomobject]@{}
 }
 Set-ConfigProperty -Object $configuration.mcpServers -Name "vscode" -Value $vscodeServer
-Write-Host "VS Code / Antigravity IDE MCP (Rust): $vscodeMcp"
+Write-Host "IDE Workspace MCP (Rust): $vscodeMcp"
+
+$runningProcs = Get-RunningProcessSnapshot
+
+$ideCatalog = @(
+    @{ Label = "VS Code";           Exes = @("code.exe") },
+    @{ Label = "VS Code Insiders";  Exes = @("code - insiders.exe") },
+    @{ Label = "VSCodium";          Exes = @("vscodium.exe") },
+    @{ Label = "Antigravity";       Exes = @("antigravity.exe", "antigravity ide.exe") },
+    @{ Label = "Cursor";            Exes = @("cursor.exe") },
+    @{ Label = "Windsurf";          Exes = @("windsurf.exe") },
+    @{ Label = "Trae";              Exes = @("trae.exe") },
+    @{ Label = "Kiro";              Exes = @("kiro.exe") },
+    @{ Label = "Positron";          Exes = @("positron.exe") },
+    @{ Label = "JetBrains IDE";     Exes = @("idea64.exe", "idea.exe", "pycharm64.exe", "pycharm.exe", "webstorm64.exe", "webstorm.exe", "phpstorm64.exe", "phpstorm.exe", "clion64.exe", "clion.exe", "goland64.exe", "goland.exe", "rustrover64.exe", "rustrover.exe", "rider64.exe", "rider.exe", "datagrip64.exe", "datagrip.exe", "rubymine64.exe", "rubymine.exe", "studio64.exe") }
+)
+$activeIdes = @($ideCatalog | Where-Object { Test-ProcessRunning -Processes $runningProcs -ExeNames $_.Exes } | ForEach-Object { $_.Label })
+if ($activeIdes.Count -gt 0) {
+    Write-Host "Active IDE detected: $($activeIdes -join ', ')"
+} elseif ($env:ZS_WORKSPACE -or $env:VSCODE_WORKSPACE) {
+    $wsOverride = if ($env:ZS_WORKSPACE) { $env:ZS_WORKSPACE } else { $env:VSCODE_WORKSPACE }
+    Write-Host "Headless workspace override active: $wsOverride"
+} else {
+    Write-Host "No supported IDE currently running (open VS Code / Antigravity / Cursor / Windsurf / JetBrains, or set ZS_WORKSPACE)."
+}
+
+# Auto-detect MCP-capable CLI harnesses when running (or when -IncludeInstalledHarnesses / ZS_AUTO_HARNESSES=1 is set)
+$harnessServers = @(
+    @{
+        Key        = "claude"
+        Label      = "Claude Code"
+        ExeNames   = @("claude.exe")
+        CmdPattern = '(^|[\\/ ])claude(\.exe|\.cmd)?($|\s)'
+        Commands   = @("claude.exe", "claude.cmd", "claude")
+        McpArgs    = @("mcp", "serve")
+    },
+    @{
+        Key        = "codex"
+        Label      = "Codex CLI"
+        ExeNames   = @("codex.exe")
+        CmdPattern = '(^|[\\/ ])codex(\.exe|\.cmd)?($|\s)'
+        Commands   = @("codex.exe", "codex.cmd", "codex")
+        McpArgs    = @("mcp-server")
+    }
+)
+
+foreach ($h in $harnessServers) {
+    $isActive = Test-ProcessRunning -Processes $runningProcs -ExeNames $h.ExeNames -CmdPattern $h.CmdPattern
+    $cmdFound = $null
+    foreach ($candidate in $h.Commands) {
+        $resolved = Get-Command $candidate -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($resolved -and $resolved.Source) {
+            $cmdFound = $resolved.Source
+            break
+        }
+    }
+
+    if ($cmdFound -and ($isActive -or $IncludeInstalledHarnesses)) {
+        $entry = New-McpCommandEntry -CommandPath $cmdFound -Arguments $h.McpArgs
+        Set-ConfigProperty -Object $configuration.mcpServers -Name $h.Key -Value $entry
+        $modeTag = if ($isActive) { "active" } else { "installed" }
+        Write-Host "$($h.Label) MCP registered ($modeTag): $cmdFound $($h.McpArgs -join ' ')"
+    } elseif ($cmdFound) {
+        Write-Host "$($h.Label) CLI installed (not running; open $($h.Label) before start.bat or set ZS_AUTO_HARNESSES=1 to register)"
+    }
+}
+
+if (Test-ProcessRunning -Processes $runningProcs -ExeNames @("opencode.exe", "opencode-desktop.exe", "openhop.exe") -CmdPattern '(^|[\\/ ])opencode(\.exe|\.cmd)?($|\s)') {
+    Write-Host "OpenCode detected (active client app; acts as an MCP client rather than a stdio MCP server)"
+}
 
 # Optional: Roblox Studio MCP
 $studioMcp = Get-ChildItem -Path (Join-Path $RobloxVersionsPath "version-*\StudioMCP.exe") -File -ErrorAction SilentlyContinue |
