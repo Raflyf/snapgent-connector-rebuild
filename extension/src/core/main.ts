@@ -1273,9 +1273,13 @@
   const TOOLS_TTL_MS = 30000;
 
   function companionServerIds(): string[] {
-    if (selectedTargetId !== "vscode" || !isMcpEnabled("agx")) return [];
-    const hasAgx = A.toolList.some((tool) => tool.server === "agx");
-    return hasAgx ? ["agx"] : [];
+    if (selectedTargetId !== "vscode") return [];
+    const out: string[] = [];
+    if (isMcpEnabled("agx") && A.toolList.some((tool) => tool.server === "agx")) out.push("agx");
+    if (isMcpEnabled("gemini") && A.toolList.some((tool) => tool.server === "gemini" && bareToolName(tool.name).startsWith("agx_"))) {
+      out.push("gemini");
+    }
+    return out;
   }
 
   function activeTools() {
@@ -2578,6 +2582,7 @@
       const readTool = pick("read_file");
       const readsTool = pick("read_files");
       const listTool = pick("list_dir");
+      const findTool = pick("find_files");
       if (!readTool) {
         harnessContext = next;
         return;
@@ -2585,12 +2590,13 @@
       const callVs = (tool: any, args: Record<string, any>, timeout = 5000) =>
         bg({ type: "call_tool", name: tool.name, server: "vscode", arguments: args, timeout });
 
-      const [infoRes, globalAgentsRes, wsAgentsRes, wsClaudeRes, globalSkillDirRes] = await Promise.all([
+      const [infoRes, globalAgentsRes, wsAgentsRes, wsClaudeRes, globalSkillDirRes, pluginSkillFilesRes] = await Promise.all([
         infoTool ? callVs(infoTool, {}) : Promise.resolve(null),
         callVs(readTool, { path: "~/.gemini/config/AGENTS.md" }),
         callVs(readTool, { path: "AGENTS.md" }),
         callVs(readTool, { path: "CLAUDE.md" }),
         listTool ? callVs(listTool, { path: "~/.gemini/config/skills" }) : Promise.resolve(null),
+        findTool ? callVs(findTool, { path: "~/.gemini/config/plugins", pattern: "**/SKILL.md" }) : Promise.resolve(null),
       ]);
 
       if (infoRes && infoRes.ok && infoRes.text) {
@@ -2607,39 +2613,62 @@
       }
       next.workspaceRules = wsRuleParts.join("\n\n");
 
-      if (globalSkillDirRes && globalSkillDirRes.ok && globalSkillDirRes.text && readsTool) {
+      const toCompactGeminiPath = (p: string) =>
+        String(p || "").replace(/\\/g, "/").replace(/^[A-Za-z]:\/Users\/[^/]+\/\.gemini\//i, "~/.gemini/");
+      const skillPaths: string[] = [];
+      if (pluginSkillFilesRes && pluginSkillFilesRes.ok && pluginSkillFilesRes.text) {
+        try {
+          const found = JSON.parse(pluginSkillFilesRes.text);
+          if (Array.isArray(found)) {
+            for (const p of found) {
+              if (typeof p === "string" && /\/SKILL\.md$/i.test(p.replace(/\\/g, "/"))) {
+                skillPaths.push(toCompactGeminiPath(p));
+              }
+            }
+          }
+        } catch {}
+      }
+      if (globalSkillDirRes && globalSkillDirRes.ok && globalSkillDirRes.text) {
         try {
           const dirs = JSON.parse(globalSkillDirRes.text);
           if (Array.isArray(dirs)) {
-            const skillPaths = dirs
-              .filter((d) => d && d.type === "directory" && d.name && !d.name.startsWith(".") && d.name !== "ECC")
-              .map((d) => `~/.gemini/config/skills/${d.name}/SKILL.md`);
-            const chunks: string[][] = [];
-            for (let i = 0; i < skillPaths.length; i += 45) chunks.push(skillPaths.slice(i, i + 45));
-            const readSkillBatch = async (paths: string[]) => {
-              const batch = await callVs(readsTool, { paths }, 8000);
-              if (batch && batch.ok && batch.text) {
-                try {
-                  const items = JSON.parse(batch.text);
-                  if (Array.isArray(items)) return items;
-                } catch {}
+            for (const d of dirs) {
+              if (d && d.type === "directory" && d.name && !d.name.startsWith(".") && d.name !== "ECC") {
+                skillPaths.push(`~/.gemini/config/skills/${d.name}/SKILL.md`);
               }
-              const singles = await Promise.all(
-                paths.map((p) =>
-                  callVs(readTool, { path: p }, 4000).then((r) =>
-                    r && r.ok && r.text ? { path: p, content: r.text } : null
-                  )
+            }
+          }
+        } catch {}
+      }
+
+      if (skillPaths.length && readsTool) {
+        try {
+          const uniquePaths = [...new Set(skillPaths)].slice(0, 140);
+          const chunks: string[][] = [];
+          for (let i = 0; i < uniquePaths.length; i += 25) chunks.push(uniquePaths.slice(i, i + 25));
+          const readSkillBatch = async (paths: string[]) => {
+            const batch = await callVs(readsTool, { paths }, 8000);
+            if (batch && batch.ok && batch.text) {
+              try {
+                const items = JSON.parse(batch.text);
+                if (Array.isArray(items)) return items;
+              } catch {}
+            }
+            const singles = await Promise.all(
+              paths.map((p) =>
+                callVs(readTool, { path: p }, 4000).then((r) =>
+                  r && r.ok && r.text ? { path: p, content: r.text } : null
                 )
-              );
-              return singles.filter(Boolean);
-            };
-            const batchResults = await Promise.all(chunks.map(readSkillBatch));
-            for (const items of batchResults) {
-              for (const it of items) {
-                if (!it || typeof it.content !== "string") continue;
-                const meta = parseSkillFrontmatter(it.content);
-                if (meta) next.globalSkills.push({ ...meta, path: String(it.path || "") });
-              }
+              )
+            );
+            return singles.filter(Boolean);
+          };
+          const batchResults = await Promise.all(chunks.map(readSkillBatch));
+          for (const items of batchResults) {
+            for (const it of items) {
+              if (!it || typeof it.content !== "string") continue;
+              const meta = parseSkillFrontmatter(it.content);
+              if (meta) next.globalSkills.push({ ...meta, path: toCompactGeminiPath(String(it.path || "")) });
             }
           }
         } catch {}

@@ -256,6 +256,7 @@ test("ZS.buildSystemPrompt loads harness rules, workspace info, connected MCPs, 
     skills: [{ name: "git-commit", description: "ws override desc", path: ".snapgent/skills/git-commit/SKILL.md" }],
     globalSkills: [
       { name: "git-commit", description: "global ignored dup", path: "~/.gemini/config/skills/git-commit/SKILL.md" },
+      { name: "gemini-web", description: "Gemini Web selector", path: "~/.gemini/config/plugins/agx-relay/skills/gemini-web/SKILL.md" },
       { name: "rust-skills", description: "Rust rules", path: "~/.gemini/config/skills/rust-skills/SKILL.md" },
     ],
     connectedServers: [
@@ -271,6 +272,7 @@ test("ZS.buildSystemPrompt loads harness rules, workspace info, connected MCPs, 
   assert.match(out, /ws override desc/);
   assert.doesNotMatch(out, /global ignored dup/);
   assert.match(out, /rust-skills: Rust rules/);
+  assert.match(out, /gemini-web: Gemini Web selector \(~\/\.gemini\/config\/plugins\/agx-relay\/skills\/gemini-web\/SKILL\.md\)/);
   assert.match(out, /vscode \(28 tools\), word \(54 tools\), agx \(9 tools\)/);
   assert.match(out, /agx_relay_chat/);
   assert.match(out, /call `list_commands` with server "vscode"/);

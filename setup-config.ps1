@@ -289,6 +289,7 @@ $agxCandidates += @(
     (Join-Path $env:USERPROFILE "agx"),
     (Join-Path $env:USERPROFILE ".agx")
 )
+$agxConfigured = $false
 foreach ($agxRoot in ($agxCandidates | Select-Object -Unique)) {
     if (-not $agxRoot) { continue }
     $agxScript = Join-Path $agxRoot "bin\agx"
@@ -307,7 +308,28 @@ foreach ($agxRoot in ($agxCandidates | Select-Object -Unique)) {
         }
     })
     Write-Host "agx MCP detected: $agxScript"
+    $agxConfigured = $true
     break
+}
+
+if (-not $agxConfigured) {
+    $pluginMcpPath = Join-Path $env:USERPROFILE ".gemini\config\plugins\agx-relay\mcp_config.json"
+    if (Test-Path -LiteralPath $pluginMcpPath -PathType Leaf) {
+        try {
+            $pluginCfg = Get-Content -LiteralPath $pluginMcpPath -Raw | ConvertFrom-Json
+            $geminiSrv = $pluginCfg.mcpServers.gemini
+            if ($geminiSrv -and $geminiSrv.command) {
+                Set-ConfigProperty -Object $configuration.mcpServers -Name "agx" -Value ([pscustomobject]@{
+                    command = $geminiSrv.command
+                    args    = @($geminiSrv.args)
+                    env     = [pscustomobject]@{
+                        PYTHONIOENCODING = "utf-8"
+                    }
+                })
+                Write-Host "agx MCP detected (via agx-relay plugin): $pluginMcpPath"
+            }
+        } catch {}
+    }
 }
 
 $json = ConvertTo-Json -InputObject $configuration -Depth 20

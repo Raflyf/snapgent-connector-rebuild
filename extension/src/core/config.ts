@@ -218,7 +218,7 @@ var ZS: Record<string, any> = (() => {
       globalRules = "",
       workspaceRules = "",
       connectedServers = [],
-      maxSystemPromptChars = 30000,
+      maxSystemPromptChars = 38000,
     } = opts;
 
     const envLines: string[] = [];
@@ -246,7 +246,7 @@ var ZS: Record<string, any> = (() => {
       }
     }
     const skillRows = mergedSkills.map((s) => {
-      const desc = String(s.description || "").replace(/\s+/g, " ").trim().slice(0, 96);
+      const desc = String(s.description || "").replace(/\s+/g, " ").trim().slice(0, 84);
       const path = s.path || `~/.gemini/config/skills/${s.name}/SKILL.md`;
       return `- ${s.name}: ${desc} (${path})`;
     });
