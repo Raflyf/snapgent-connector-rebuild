@@ -230,6 +230,9 @@ var ZS: Record<string, any> = (() => {
     const liveServers = (connectedServers || []).filter((s) => s && s.id && s.alive);
     if (liveServers.length) {
       envLines.push(`- Connected MCP servers on bridge: ${liveServers.map((s) => `${s.id} (${s.tools || 0} tools)`).join(", ")}. Active session target: "${targetServer}".`);
+      if (targetServer === "vscode" && liveServers.some((s) => s.id === "agx")) {
+        envLines.push("- agx companion relay active: you can call `agx_relay_chat` (or other `agx_*` tools) for a second opinion or delegation to headless Gemini Web (4 Neon / 4 Hydrogen) while keeping local file edits on `vscode`. NEVER target the same `c_...` Gemini Web conversation ID simultaneously from both `agx` and an open `gemini.google.com` snapgentV4 tab (causes turn/parent_response_id collisions).");
+      }
     }
     const envBlock = `\n\n━━━ ENVIRONMENT ━━━\n${envLines.join("\n")}`;
 

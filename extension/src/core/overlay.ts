@@ -342,6 +342,7 @@ var ZSOverlay: Record<string, any> = (() => {
       if (id === "roblox") return "Roblox Studio";
       if (id === "vscode") return "VS Code";
       if (id === "effectcraft") return "EffectCraft";
+      if (id === "agx") return "agx (Gemini Web)";
       const server = mergedMcpServers().find((item) => item.id === id);
       return server ? server.name : id;
     }

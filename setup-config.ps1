@@ -279,6 +279,37 @@ if ($cachedWord) {
     }
 }
 
+# Optional: agx MCP (headless Gemini Web relay: 4 Neon / 4 Hydrogen)
+$agxCandidates = @()
+if ($env:AGX_ROOT -and $env:AGX_ROOT.Trim()) {
+    $agxCandidates += $env:AGX_ROOT.Trim()
+}
+$agxCandidates += @(
+    (Join-Path (Split-Path $PSScriptRoot -Parent) "agx"),
+    (Join-Path $env:USERPROFILE "agx"),
+    (Join-Path $env:USERPROFILE ".agx")
+)
+foreach ($agxRoot in ($agxCandidates | Select-Object -Unique)) {
+    if (-not $agxRoot) { continue }
+    $agxScript = Join-Path $agxRoot "bin\agx"
+    if (-not (Test-Path -LiteralPath $agxScript -PathType Leaf)) { continue }
+    $agxPy = Join-Path $agxRoot ".venv\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $agxPy -PathType Leaf)) {
+        $sysPy = Get-Command python.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        $agxPy = if ($sysPy) { $sysPy.Source } else { $null }
+    }
+    if (-not $agxPy) { continue }
+    Set-ConfigProperty -Object $configuration.mcpServers -Name "agx" -Value ([pscustomobject]@{
+        command = $agxPy
+        args    = @("-B", $agxScript, "mcp-serve")
+        env     = [pscustomobject]@{
+            PYTHONIOENCODING = "utf-8"
+        }
+    })
+    Write-Host "agx MCP detected: $agxScript"
+    break
+}
+
 $json = ConvertTo-Json -InputObject $configuration -Depth 20
 $utf8WithoutBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($ConfigPath, "$json`n", $utf8WithoutBom)

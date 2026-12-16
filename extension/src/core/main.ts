@@ -1272,9 +1272,19 @@
   // How long a fetched catalogue stays good enough to reuse without a round trip.
   const TOOLS_TTL_MS = 30000;
 
+  function companionServerIds(): string[] {
+    if (selectedTargetId !== "vscode" || !isMcpEnabled("agx")) return [];
+    const hasAgx = A.toolList.some((tool) => tool.server === "agx");
+    return hasAgx ? ["agx"] : [];
+  }
+
   function activeTools() {
     if (selectedTargetId === "none" || !isMcpEnabled(selectedTargetId)) return [];
-    return A.toolList.filter((tool) => (tool.server || "roblox") === selectedTargetId);
+    const extra = companionServerIds();
+    return A.toolList.filter((tool) => {
+      const srv = tool.server || "roblox";
+      return srv === selectedTargetId || extra.includes(srv);
+    });
   }
 
   function refreshActiveToolNames() {
@@ -1431,13 +1441,13 @@
       await ensureTools();
       const target = (selectedTargetId || "vscode").trim();
       const asked = typeof args.server === "string" ? args.server.trim() : "";
-      // Isolation: only the server selected in the dropdown can be listed. A request
-      // for any other server gets a generic refusal that does not reveal whether that
-      // server exists, is connected, or is toggled on.
-      if (asked && asked !== target) {
-        return `Output of '${name}':\nERROR: server "${asked}" is not available. Only the selected target "${target}" can be used in this session. Do NOT try other servers; ask the user to switch the target in the snapgentV3 selector if needed.`;
+      const allowedServers = [target, ...companionServerIds()];
+      // Isolation: only the selected target (plus enabled companion relays like agx
+      // during a VS Code session) can be listed.
+      if (asked && !allowedServers.includes(asked)) {
+        return `Output of '${name}':\nERROR: server "${asked}" is not available. Only "${allowedServers.join('", "')}" can be used in this session. Do NOT try other servers; ask the user to switch the target in the snapgentV3 selector if needed.`;
       }
-      const requested = target;
+      const requested = asked || target;
       if (!isMcpEnabled(requested)) {
         return `Output of '${name}':\nERROR: MCP server "${requested}" is disabled by the user. Do NOT use it. Tell the user to enable it in the MCP settings if it is needed.`;
       }
@@ -1463,7 +1473,9 @@
       // Tools from a bridge that doesn't tag "server" yet (old version) have no
       // .server field at all - treat those as the primary server rather than
       // hiding everything.
-      const scoped = A.toolList.filter((t) => (t.server || "roblox") === requested);
+      const scoped = asked
+        ? A.toolList.filter((t) => (t.server || "roblox") === requested)
+        : activeTools();
       if (!A.toolList.length) return `Output of '${name}':\nNo commands available - the bridge or selected MCP server may be offline.`;
       if (!scoped.length) {
         return `Output of '${name}':\nERROR: the selected server "${requested}" has no commands available (it may be offline). Do NOT try other servers; tell the user to check the target in the snapgentV3 selector.`;
@@ -1515,13 +1527,18 @@
     if (!isMcpEnabled(selectedTargetId)) {
       return `ERROR: the selected MCP server "${selectedTargetId}" is disabled by the user, so '${name}' was not run. Do NOT retry. Tell the user to enable it in the MCP settings.`;
     }
-    if (name.includes("/") && name.split("/")[0] !== selectedTargetId) {
-      return `ERROR: '${name}' was not run. Only the selected target "${selectedTargetId}" can be used in this session. Use plain command names from list_commands.`;
+    const allowedServers = [selectedTargetId, ...companionServerIds()];
+    if (name.includes("/") && !allowedServers.includes(name.split("/")[0])) {
+      return `ERROR: '${name}' was not run. Only "${allowedServers.join('", "')}" can be used in this session. Use plain command names from list_commands.`;
     }
     if (!A.toolNames.size) await ensureTools();
     if (!knownTool(name)) {
       return ZS.FEEDBACK.unknownTool(name, [...A.toolNames]);
     }
+    const matchedTool =
+      activeTools().find((t) => t.name === name) ||
+      activeTools().find((t) => bareKey(t.name) === bareKey(name));
+    const resolvedServer = (matchedTool && matchedTool.server) || (name.includes("/") ? name.split("/")[0] : selectedTargetId);
     // The Roblox MCP REQUIRES datamodel_type on execute_luau (enum Edit/Client/
     // Server). The ###LUA### parser already fills it in, but the model may also
     // write the JSON form without it - default to "Edit" so the call never
@@ -1556,7 +1573,7 @@
       }).catch(() => {});
     }, 1000);
     bg({ type: "stream", frame: { phase: "tool_start", tool: name, id: callId, tok: A.genTok || 0 } }).catch(() => {});
-    let r = await Promise.race([bg({ type: "call_tool", name, arguments: args, timeout, server: selectedTargetId, turn: turnKeyForCache }), hardCap, stopWatch]);
+    let r = await Promise.race([bg({ type: "call_tool", name, arguments: args, timeout, server: resolvedServer, turn: turnKeyForCache }), hardCap, stopWatch]);
     clearInterval(loadingTick);
     clearInterval(stopTimer);
     bg({

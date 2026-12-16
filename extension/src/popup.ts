@@ -41,6 +41,7 @@ const SERVER_META: Record<string, { title: string; role: string }> = {
   figcraft: { title: "FigCraft", role: "Design & canvas automation" },
   rea: { title: "REA", role: "Reverse engineering suite" },
   word: { title: "Word", role: "DOCX document server" },
+  agx: { title: "agx (Gemini Web)", role: "Headless Gemini Web relay (4 Neon / 4 Hydrogen)" },
   roblox: { title: "Roblox Studio", role: "Live place datamodel" },
 };
 

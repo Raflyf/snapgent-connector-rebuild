@@ -261,6 +261,7 @@ test("ZS.buildSystemPrompt loads harness rules, workspace info, connected MCPs, 
     connectedServers: [
       { id: "vscode", tools: 28, alive: true },
       { id: "word", tools: 54, alive: true },
+      { id: "agx", tools: 9, alive: true },
     ],
     customPrompt: "User note",
   });
@@ -270,7 +271,8 @@ test("ZS.buildSystemPrompt loads harness rules, workspace info, connected MCPs, 
   assert.match(out, /ws override desc/);
   assert.doesNotMatch(out, /global ignored dup/);
   assert.match(out, /rust-skills: Rust rules/);
-  assert.match(out, /vscode \(28 tools\), word \(54 tools\)/);
+  assert.match(out, /vscode \(28 tools\), word \(54 tools\), agx \(9 tools\)/);
+  assert.match(out, /agx_relay_chat/);
   assert.match(out, /call `list_commands` with server "vscode"/);
   assert.match(out, /User's Custom prompt:\nUser note/);
 });
