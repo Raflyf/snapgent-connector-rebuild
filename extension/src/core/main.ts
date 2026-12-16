@@ -737,6 +737,7 @@
     let reasonSince = 0; // reasoning written but no answer yet (loading phase)
     let noTurnSince = 0; // finalize attempted before this send's reply turn exists
     let unsettledSince = 0; // command-shaped reply whose read is not yet stable
+    let editorMissingSince = 0; // debounce transient composer swaps during generation
     const WARMUP_MS = T.WARMUP_MS;
     const REASON_NOREPLY_MS = T.REASON_NOREPLY_MS;
     const NO_TURN_GRACE_MS = 30000;
@@ -786,6 +787,7 @@
           if (noTurnSince) noTurnSince += parked;
           if (unsettledSince) unsettledSince += parked;
           if (genOffFirstAt) genOffFirstAt += parked;
+          if (editorMissingSince) editorMissingSince += parked;
         }
         continue; // re-read everything now that the tab has layout again
       }
@@ -862,7 +864,21 @@
       if (Date.now() - lastLimitScan > 1000) {
         lastLimitScan = Date.now();
         const ctx = P.scanError();
-        if (ctx) return { kind: "context_limit", detail: ctx };
+        if (ctx) {
+          const isTransientMissing = /input box disappeared/i.test(ctx);
+          if (isTransientMissing) {
+            if (!gen) {
+              if (!editorMissingSince) editorMissingSince = Date.now();
+              if (Date.now() - editorMissingSince >= 6000) return { kind: "context_limit", detail: ctx };
+            } else {
+              editorMissingSince = 0;
+            }
+          } else {
+            return { kind: "context_limit", detail: ctx };
+          }
+        } else {
+          editorMissingSince = 0;
+        }
       }
 
       // Keep waiting while a tool command is still being streamed (opener written
