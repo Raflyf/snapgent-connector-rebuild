@@ -202,6 +202,82 @@ var ZS: Record<string, any> = (() => {
   // is passed IN rather than branched on here, so this file keeps its rule of
   // never naming a specific site - the text lives in providers/<site>.js and
   // every other provider is untouched by definition.
+  function clipBlock(text: string, limit: number, note: string) {
+    const clean = (text || "").trim();
+    if (!clean || clean.length <= limit) return clean;
+    const head = clean.slice(0, Math.max(0, limit - note.length - 12)).trimEnd();
+    return `${head}\n... [${note}]`;
+  }
+
+  function buildHarnessSections(opts: SystemPromptOpts) {
+    const {
+      targetServer = "vscode",
+      skills = [],
+      globalSkills = [],
+      workspaceInfo = null,
+      globalRules = "",
+      workspaceRules = "",
+      connectedServers = [],
+      maxSystemPromptChars = 30000,
+    } = opts;
+
+    const envLines: string[] = [];
+    if (workspaceInfo && workspaceInfo.path) {
+      const gitLabel = workspaceInfo.is_git_repository ? "yes" : "no";
+      envLines.push(`- Active workspace: ${workspaceInfo.path} (git repo: ${gitLabel})`);
+    }
+    envLines.push("- Local read scope: read_file / read_files / list_dir / find_files / search_files work on workspace paths AND explicit local disk paths (C:/..., D:/..., ~/...); writes, edits, deletes, and git commands stay inside the active workspace.");
+    const liveServers = (connectedServers || []).filter((s) => s && s.id && s.alive);
+    if (liveServers.length) {
+      envLines.push(`- Connected MCP servers on bridge: ${liveServers.map((s) => `${s.id} (${s.tools || 0} tools)`).join(", ")}. Active session target: "${targetServer}".`);
+    }
+    const envBlock = `\n\n━━━ ENVIRONMENT ━━━\n${envLines.join("\n")}`;
+
+    const mergedSkills: Array<{ name: string; description?: string; path?: string }> = [];
+    const seen = new Set<string>();
+    for (const src of [skills || [], globalSkills || []]) {
+      for (const s of src) {
+        if (!s || !s.name || seen.has(s.name)) continue;
+        seen.add(s.name);
+        mergedSkills.push(s);
+      }
+    }
+    const skillRows = mergedSkills.map((s) => {
+      const desc = String(s.description || "").replace(/\s+/g, " ").trim().slice(0, 96);
+      const path = s.path || `~/.gemini/config/skills/${s.name}/SKILL.md`;
+      return `- ${s.name}: ${desc} (${path})`;
+    });
+    let skillsBlock = skillRows.length
+      ? "\n\n━━━ AVAILABLE SKILLS (read SKILL.md with read_file when a task matches) ━━━\n" +
+        skillRows.join("\n")
+      : "";
+
+    const rulesBudget = Math.max(2500, Math.min(14000, maxSystemPromptChars - 9500));
+    const clippedGlobal = clipBlock(
+      globalRules,
+      rulesBudget,
+      "truncated — call read_file on ~/.gemini/config/AGENTS.md for full global rules"
+    );
+    const rulesBlock = clippedGlobal
+      ? `\n\n━━━ GLOBAL HARNESS RULES (~/.gemini/config/AGENTS.md) ━━━\n${clippedGlobal}`
+      : "";
+    const wsRulesClipped = clipBlock(
+      workspaceRules,
+      4000,
+      "truncated — call read_file on AGENTS.md / CLAUDE.md in workspace"
+    );
+    const wsRulesBlock = wsRulesClipped
+      ? `\n\n━━━ WORKSPACE RULES (AGENTS.md / CLAUDE.md) ━━━\n${wsRulesClipped}`
+      : "";
+
+    if (envBlock.length + rulesBlock.length + wsRulesBlock.length + skillsBlock.length > maxSystemPromptChars - 4500 && skillsBlock) {
+      const skillRoom = Math.max(1200, maxSystemPromptChars - 4500 - envBlock.length - rulesBlock.length - wsRulesBlock.length);
+      skillsBlock = clipBlock(skillsBlock, skillRoom, "use find_files on ~/.gemini/config/skills to inspect more");
+    }
+
+    return `${envBlock}${wsRulesBlock}${rulesBlock}${skillsBlock}`;
+  }
+
   function buildSystemPrompt(opts: SystemPromptOpts | string = {}) {
     const resolved: SystemPromptOpts = typeof opts === "string" ? { siteName: opts } : opts;
     const {
@@ -210,32 +286,29 @@ var ZS: Record<string, any> = (() => {
       providerNotes = "",
       targetServer = "vscode",
       targetName = "VS Code",
-      skills = [],
       antislopRules = "",
     } = resolved;
 
     if (targetServer !== "roblox") {
-      const prompt = `CONTEXT: snapgentV3 is a browser extension that sends your plain-text JSON commands to the user's selected MCP server through their local bridge. The selected target is ${targetName} (server id: ${targetServer}).
+      const prompt = `CONTEXT: snapgentV3 connects you to the user's machine as a local coding-agent harness via JSON commands executed on the selected MCP server (${targetName}, server id: ${targetServer}).
 
-The extension reads commands from your normal reply text and runs them on that MCP server. Your own built-in tools, connectors, or code execution do not access the user's machine. For work on the selected target, write exactly one command per reply as a fenced JSON block:
+The extension reads commands from your normal reply text and runs them on that MCP server. Your own built-in sandboxed tools or connectors cannot reach the user's machine. To run a local tool, write exactly one command per reply as a fenced JSON block:
 \`\`\`json
 {"command":"exact_tool_name","params":{"key":"value"}}
 \`\`\`
 
 At the start of the session, call \`list_commands\` with server "${targetServer}" to get the exact available tools and parameter schemas. Use only names and parameters from that result. Do not assume tools are available. If the needed tool is missing or the server is offline, explain that clearly and do not claim the task is complete. Do not call tools on another server unless the user asks to switch targets.
 
-Rules:
-- Execute one command at a time and wait for its result before writing another.
-- Put every command in a fenced JSON code block; do not use native function calls.
-- Respect the user's requested workspace and file scope. Never perform broad or destructive changes without explicit confirmation.
-- On errors, use the returned error to adjust the next command; do not silently claim success.
-- When finished, summarize the completed work briefly.
+Harness Workflow & Rules:
+- Execute one command per turn and wait for its returned output before writing the next command. Never stop mid-task only announcing what you plan to do next; either emit the JSON command now or deliver the final verified answer.
+- Put every command in a fenced \`\`\`json block; do not use native function calls.
+- Locate and inspect files first (\`search_files\`, \`find_files\`, \`read_file\`) before editing. Prefer \`edit_file\` or \`apply_patch\` over rewriting whole files with \`write_file\`.
+- Run verification checks/tests after code edits (\`run_tests\`, \`run_project_script\`, \`run_command\`). Report only file paths, symbols, and test outputs directly observed in tool results; state failures or untested paths honestly.
+- Respect scope and data safety: keep edits within the requested scope and never run broad destructive commands (\`rm -rf\`, \`rmdir /s /q\`, \`git reset --hard\`) or delete files without explicit user confirmation.
+- On errors, adapt from the exact returned error; when finished, give a concise summary of changes and verified results.
 - You are ${siteName}; snapgentV3 carries out the commands on the selected target.`;
-      const skillsBlock = Array.isArray(skills) && skills.length
-        ? "\n\nAvailable skills (reusable instructions stored in the workspace). When a task matches a skill's description, first read its SKILL.md with read_file, then follow it. Skills are guidance only: never run a skill's scripts without the user's confirmation.\n" +
-          skills.map((s) => `- ${s.name}: ${s.description} (path: ${s.path || ".snapgent/skills/" + s.name + "/SKILL.md"})`).join("\n")
-        : "";
-      return prompt + skillsBlock + (antislopRules ? "\n\nWriting rules (always apply to any text you write):\n" + antislopRules : "") + (providerNotes ? "\n\n" + providerNotes : "") +
+      const harnessSections = buildHarnessSections(resolved);
+      return prompt + harnessSections + (antislopRules ? "\n\nWriting rules (always apply to any text you write):\n" + antislopRules : "") + (providerNotes ? "\n\n" + providerNotes : "") +
         (customPrompt ? `\n\nUser's Custom prompt:\n${customPrompt}` : "");
     }
 

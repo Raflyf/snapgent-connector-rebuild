@@ -2515,13 +2515,8 @@
         const r = await bg({ type: "call_tool", name: readTool.name,
           arguments: { path: p }, timeout: 5000 });
         if (!r || !r.ok || !r.text) continue;
-        const fm = r.text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
-        if (!fm) continue;
-        const clean = (v) => (v || "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, " ");
-        const name = clean((fm[1].match(/^name:\s*(.+)$/m) || [])[1]);
-        const description = clean((fm[1].match(/^description:\s*(.+)$/m) || [])[1]).slice(0, 200);
-        if (!name || !description) continue;
-        out.push({ name, description, path: p });
+        const meta = parseSkillFrontmatter(r.text);
+        if (meta) out.push({ ...meta, path: p });
       }
       allSkills = out;
       workspaceSkills = out.filter((s) => isSkillEnabled(s.name));
@@ -2529,6 +2524,119 @@
     } catch (error) {
       log("Could not load workspace skills:", error);
     }
+  }
+
+  function parseSkillFrontmatter(text: string): { name: string; description: string } | null {
+    const fm = String(text || "").match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
+    if (!fm) return null;
+    const clean = (v) => (v || "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, " ");
+    const name = clean((fm[1].match(/^name:\s*(.+)$/m) || [])[1]);
+    const description = clean((fm[1].match(/^description:\s*(.+)$/m) || [])[1]).slice(0, 200);
+    if (!name || !description) return null;
+    return { name, description };
+  }
+
+  // Global harness context (workspace path, global AGENTS.md rules, workspace AGENTS.md/CLAUDE.md,
+  // and ~/.gemini/config/skills/*/SKILL.md index). Loaded via the alive `vscode` MCP at startup.
+  let harnessContext = {
+    workspaceInfo: null as { name?: string; path?: string; is_git_repository?: boolean } | null,
+    globalRules: "",
+    workspaceRules: "",
+    globalSkills: [] as Array<{ name: string; description: string; path: string }>,
+  };
+
+  async function loadHarnessContext() {
+    const next = {
+      workspaceInfo: null as { name?: string; path?: string; is_git_repository?: boolean } | null,
+      globalRules: "",
+      workspaceRules: "",
+      globalSkills: [] as Array<{ name: string; description: string; path: string }>,
+    };
+    try {
+      const vsTools = A.toolList.filter((t) => (t.server || "") === "vscode");
+      const pick = (bare: string) =>
+        vsTools.find((t) => bareToolName(t.name) === bare) ||
+        activeTools().find((t) => bareToolName(t.name) === bare);
+      const infoTool = pick("get_workspace_info");
+      const readTool = pick("read_file");
+      const readsTool = pick("read_files");
+      const listTool = pick("list_dir");
+      if (!readTool) {
+        harnessContext = next;
+        return;
+      }
+      const callVs = (tool: any, args: Record<string, any>, timeout = 5000) =>
+        bg({ type: "call_tool", name: tool.name, server: "vscode", arguments: args, timeout });
+
+      const [infoRes, globalAgentsRes, wsAgentsRes, wsClaudeRes, globalSkillDirRes] = await Promise.all([
+        infoTool ? callVs(infoTool, {}) : Promise.resolve(null),
+        callVs(readTool, { path: "~/.gemini/config/AGENTS.md" }),
+        callVs(readTool, { path: "AGENTS.md" }),
+        callVs(readTool, { path: "CLAUDE.md" }),
+        listTool ? callVs(listTool, { path: "~/.gemini/config/skills" }) : Promise.resolve(null),
+      ]);
+
+      if (infoRes && infoRes.ok && infoRes.text) {
+        try { next.workspaceInfo = JSON.parse(infoRes.text); } catch {}
+      }
+      if (globalAgentsRes && globalAgentsRes.ok && globalAgentsRes.text) {
+        next.globalRules = globalAgentsRes.text.trim();
+      }
+      const wsRuleParts: string[] = [];
+      for (const [label, res] of [["AGENTS.md", wsAgentsRes], ["CLAUDE.md", wsClaudeRes]] as const) {
+        if (res && res.ok && res.text && res.text.trim() && res.text.trim() !== next.globalRules) {
+          wsRuleParts.push(`[${label}]\n${res.text.trim()}`);
+        }
+      }
+      next.workspaceRules = wsRuleParts.join("\n\n");
+
+      if (globalSkillDirRes && globalSkillDirRes.ok && globalSkillDirRes.text && readsTool) {
+        try {
+          const dirs = JSON.parse(globalSkillDirRes.text);
+          if (Array.isArray(dirs)) {
+            const skillPaths = dirs
+              .filter((d) => d && d.type === "directory" && d.name && !d.name.startsWith(".") && d.name !== "ECC")
+              .map((d) => `~/.gemini/config/skills/${d.name}/SKILL.md`);
+            const chunks: string[][] = [];
+            for (let i = 0; i < skillPaths.length; i += 45) chunks.push(skillPaths.slice(i, i + 45));
+            const readSkillBatch = async (paths: string[]) => {
+              const batch = await callVs(readsTool, { paths }, 8000);
+              if (batch && batch.ok && batch.text) {
+                try {
+                  const items = JSON.parse(batch.text);
+                  if (Array.isArray(items)) return items;
+                } catch {}
+              }
+              const singles = await Promise.all(
+                paths.map((p) =>
+                  callVs(readTool, { path: p }, 4000).then((r) =>
+                    r && r.ok && r.text ? { path: p, content: r.text } : null
+                  )
+                )
+              );
+              return singles.filter(Boolean);
+            };
+            const batchResults = await Promise.all(chunks.map(readSkillBatch));
+            for (const items of batchResults) {
+              for (const it of items) {
+                if (!it || typeof it.content !== "string") continue;
+                const meta = parseSkillFrontmatter(it.content);
+                if (meta) next.globalSkills.push({ ...meta, path: String(it.path || "") });
+              }
+            }
+          }
+        } catch {}
+      }
+      diag("harness.loaded", {
+        hasGlobalRules: !!next.globalRules,
+        hasWsRules: !!next.workspaceRules,
+        globalSkills: next.globalSkills.length,
+        workspace: next.workspaceInfo && next.workspaceInfo.path ? next.workspaceInfo.path : "",
+      });
+    } catch (error) {
+      log("Could not load harness context:", error);
+    }
+    harnessContext = next;
   }
 
   // Validate pasted SKILL.md text. Returns { ok, name, description } or { ok:false, error }.
@@ -2595,6 +2703,9 @@
   }
 
   function systemPrompt() {
+    const connectedServers = ((A.bridge && A.bridge.servers) || [])
+      .filter((sv) => sv && sv.id && isMcpEnabled(sv.id))
+      .map((sv) => ({ id: sv.id, tools: sv.tools || 0, alive: !!sv.alive }));
     return ZS.buildSystemPrompt({
       siteName: P.displayName,
       customPrompt: ui.getCustomPrompt(),
@@ -2602,6 +2713,12 @@
       targetServer: selectedTargetId,
       targetName: ui.getTargetName(),
       skills: workspaceSkills,
+      globalSkills: harnessContext.globalSkills,
+      workspaceInfo: harnessContext.workspaceInfo,
+      globalRules: harnessContext.globalRules,
+      workspaceRules: harnessContext.workspaceRules,
+      connectedServers,
+      maxSystemPromptChars: P.maxSystemPromptChars,
       antislopRules: antislopWordRules(),
     });
   }
@@ -2845,7 +2962,11 @@
           `Try a new chat or reload.`);
         return;
       }
-      if (selectedTargetId === "vscode") await loadWorkspaceSkills();
+      if (selectedTargetId === "vscode") {
+        await Promise.all([loadWorkspaceSkills(), loadHarnessContext()]);
+      } else if (selectedTargetId !== "roblox") {
+        await loadHarnessContext();
+      }
       if (!alive()) return;
       const prompt = systemPrompt();
       const base = await submitAndGetBase(prompt, undefined, true);

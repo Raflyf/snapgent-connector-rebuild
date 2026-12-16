@@ -243,3 +243,34 @@ test("ZSGenericProvider registers Mistral and all 8 new providers with valid ZSP
     assert.equal(p.classifyText(fakeItem).trim(), "Line 1\nLine 2");
   }
 });
+
+test("ZS.buildSystemPrompt loads harness rules, workspace info, connected MCPs, and deduplicated skills", () => {
+  const ZS = loadClassicScript("dist/core/config.js", "ZS");
+  const out = ZS.buildSystemPrompt({
+    siteName: "Gemini",
+    targetServer: "vscode",
+    targetName: "VS Code",
+    workspaceInfo: { name: "proj", path: "D:/code/project/proj", is_git_repository: true },
+    globalRules: "GLOBAL_RULE_LINE",
+    workspaceRules: "WS_RULE_LINE",
+    skills: [{ name: "git-commit", description: "ws override desc", path: ".snapgent/skills/git-commit/SKILL.md" }],
+    globalSkills: [
+      { name: "git-commit", description: "global ignored dup", path: "~/.gemini/config/skills/git-commit/SKILL.md" },
+      { name: "rust-skills", description: "Rust rules", path: "~/.gemini/config/skills/rust-skills/SKILL.md" },
+    ],
+    connectedServers: [
+      { id: "vscode", tools: 28, alive: true },
+      { id: "word", tools: 54, alive: true },
+    ],
+    customPrompt: "User note",
+  });
+  assert.match(out, /D:\/code\/project\/proj \(git repo: yes\)/);
+  assert.match(out, /GLOBAL_RULE_LINE/);
+  assert.match(out, /WS_RULE_LINE/);
+  assert.match(out, /ws override desc/);
+  assert.doesNotMatch(out, /global ignored dup/);
+  assert.match(out, /rust-skills: Rust rules/);
+  assert.match(out, /vscode \(28 tools\), word \(54 tools\)/);
+  assert.match(out, /call `list_commands` with server "vscode"/);
+  assert.match(out, /User's Custom prompt:\nUser note/);
+});

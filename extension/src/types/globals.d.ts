@@ -15,6 +15,12 @@ interface SystemPromptOpts {
   targetServer?: string;
   targetName?: string;
   skills?: Array<{ name: string; description?: string; path?: string }>;
+  globalSkills?: Array<{ name: string; description?: string; path?: string }>;
+  workspaceInfo?: { name?: string; path?: string; is_git_repository?: boolean } | null;
+  globalRules?: string;
+  workspaceRules?: string;
+  connectedServers?: Array<{ id: string; tools?: number; alive?: boolean }>;
+  maxSystemPromptChars?: number;
   antislopRules?: string;
 }
 
@@ -49,6 +55,7 @@ interface ZSProviderAPI {
   resendSystemEvery?: number;
   resendSystemEveryResults?: number;
   sendCharBudget?: number;
+  maxSystemPromptChars?: number;
   sendRetryLimit?: number;
   promptExtra?: string;
   init?: (opts?: ProviderInitOpts) => void;
