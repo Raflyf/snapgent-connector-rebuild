@@ -216,13 +216,29 @@ if ($reaNode) {
     }
 }
 
-# Optional: Word MCP (prefer direct cached word_mcp_server.exe to avoid uv cache locks on Windows)
-$uvArchiveDir = Join-Path $env:LOCALAPPDATA "uv\cache\archive-v0"
-$cachedWord = if (Test-Path -LiteralPath $uvArchiveDir) {
-    Get-ChildItem -Path $uvArchiveDir -Recurse -Filter "word_mcp_server.exe" -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
-} else { $null }
+# Optional: Word MCP (prefer direct installed/cached word_mcp_server.exe to avoid uvx cache locks/Access Denied on Windows)
+$wordCandidates = @()
+foreach ($archiveRoot in @(
+    (Join-Path $env:LOCALAPPDATA "uv\cache-snapgent\archive-v0"),
+    (Join-Path $env:LOCALAPPDATA "uv\cache\archive-v0")
+)) {
+    if (Test-Path -LiteralPath $archiveRoot) {
+        $wordCandidates += Get-ChildItem -Path $archiveRoot -Recurse -Filter "word_mcp_server.exe" -File -ErrorAction SilentlyContinue
+    }
+}
+foreach ($directPath in @(
+    (Join-Path $env:APPDATA "uv\tools\office-word-mcp-server\Scripts\word_mcp_server.exe"),
+    (Join-Path $env:USERPROFILE ".local\bin\word_mcp_server.exe")
+)) {
+    if (Test-Path -LiteralPath $directPath) {
+        $wordCandidates += Get-Item -LiteralPath $directPath -ErrorAction SilentlyContinue
+    }
+}
+$wordInPath = Get-Command word_mcp_server.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($wordInPath -and $wordInPath.Source) {
+    $wordCandidates += Get-Item -LiteralPath $wordInPath.Source -ErrorAction SilentlyContinue
+}
+$cachedWord = $wordCandidates | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 
 if ($cachedWord) {
     Set-ConfigProperty -Object $configuration.mcpServers -Name "word" -Value ([pscustomobject]@{
@@ -236,15 +252,27 @@ if ($cachedWord) {
 } else {
     $wordUvx = Get-Command uvx.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($wordUvx) {
+        $uvCacheDir = Join-Path $env:LOCALAPPDATA "uv\cache-snapgent"
+        $uvCacheWritable = $false
+        try {
+            New-Item -ItemType Directory -Path $uvCacheDir -Force -ErrorAction Stop | Out-Null
+            $probeFile = Join-Path $uvCacheDir ".write-probe"
+            [System.IO.File]::WriteAllText($probeFile, "ok")
+            Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue
+            $uvCacheWritable = $true
+        } catch {
+            $uvCacheDir = Join-Path ([System.IO.Path]::GetTempPath()) "snapgent-uv-cache"
+            try { New-Item -ItemType Directory -Path $uvCacheDir -Force -ErrorAction SilentlyContinue | Out-Null } catch {}
+        }
         Set-ConfigProperty -Object $configuration.mcpServers -Name "word" -Value ([pscustomobject]@{
             command = $wordUvx.Source
             args    = @("--from", "office-word-mcp-server", "word_mcp_server")
             env     = [pscustomobject]@{
-                UV_CACHE_DIR            = (Join-Path $env:LOCALAPPDATA "uv\cache-snapgent")
+                UV_CACHE_DIR            = $uvCacheDir
                 FASTMCP_SHOW_CLI_BANNER = "false"
             }
         })
-        Write-Host "Word MCP detected (uvx isolated cache): $($wordUvx.Source)"
+        Write-Host "Word MCP detected (uvx cache=$uvCacheDir, localappdata_ok=$uvCacheWritable): $($wordUvx.Source)"
     }
 }
 
