@@ -90,10 +90,13 @@ if (Test-Path -LiteralPath $ConfigPath) {
     }
 }
 
+$allowDiskReads = if ($env:ZS_ALLOW_DISK_READS -eq "0") { "0" } else { "1" }
 $vscodeServer = [pscustomobject]@{
     command = $vscodeMcp
     args    = @()
-    env     = [pscustomobject]@{}
+    env     = [pscustomobject]@{
+        ZS_ALLOW_DISK_READS = $allowDiskReads
+    }
 }
 Set-ConfigProperty -Object $configuration.mcpServers -Name "vscode" -Value $vscodeServer
 Write-Host "IDE Workspace MCP (Rust): $vscodeMcp"

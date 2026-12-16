@@ -699,6 +699,83 @@ pub fn canonical_clean(path: &Path) -> Option<PathBuf> {
     fs::canonicalize(path).ok().map(strip_verbatim)
 }
 
+pub fn allow_disk_reads() -> bool {
+    env::var("ZS_ALLOW_DISK_READS")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
+fn expand_tilde(raw: &str) -> Option<PathBuf> {
+    let rest = if raw == "~" {
+        ""
+    } else if let Some(after) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        after
+    } else {
+        return None;
+    };
+    let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))?;
+    let mut base = PathBuf::from(home);
+    if !rest.is_empty() {
+        base.push(rest);
+    }
+    Some(base)
+}
+
+fn is_local_absolute(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+}
+
+/// Resolve a path for read-only tools. Relative paths remain confined to `root`, while
+/// explicit local absolute paths (e.g. `C:/...`, `D:/...`, `~/...`) are allowed when
+/// `ZS_ALLOW_DISK_READS=1`. Network UNC paths remain rejected.
+pub fn resolve_read_target(rel_or_abs: &str, root: &Path) -> Result<PathBuf, String> {
+    if rel_or_abs.trim().is_empty() {
+        return normalize_target(".", root);
+    }
+    let expanded = expand_tilde(rel_or_abs);
+    let cand = expanded.as_deref().unwrap_or_else(|| Path::new(rel_or_abs));
+    if !cand.is_absolute() {
+        return normalize_target(rel_or_abs, root);
+    }
+    if let Some(cand_str) = cand.to_str()
+        && let Ok(inside) = normalize_target(cand_str, root)
+    {
+        return Ok(inside);
+    }
+    if !allow_disk_reads() || !is_local_absolute(cand) {
+        return Err(format!("Path escapes workspace root: {rel_or_abs}"));
+    }
+    let resolved = if cand.exists() {
+        canonical_clean(cand).ok_or_else(|| format!("cannot resolve path: {rel_or_abs}"))?
+    } else {
+        lexical_normalize(cand)
+    };
+    if !is_local_absolute(&resolved) {
+        return Err(format!("Path escapes workspace root: {rel_or_abs}"));
+    }
+    Ok(resolved)
+}
+
+pub fn display_target(path: &Path, root: &Path) -> String {
+    if strip_prefix_ci(path, root).is_some() {
+        relative_posix(path, root)
+    } else {
+        path.to_string_lossy().replace('\\', "/")
+    }
+}
+
 /// Lexically normalize a path (for targets that may not exist yet) and guarantee it stays within `root`.
 pub fn normalize_target(rel_or_abs: &str, root: &Path) -> Result<PathBuf, String> {
     let raw = if rel_or_abs.is_empty() {

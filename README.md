@@ -12,7 +12,7 @@ Native Rust and TypeScript rebuild of [herdodp/snapgent-connector](https://githu
   - Lightweight HTTP/1.1 live monitor and SSE stream (`http://127.0.0.1:17614/` with `/`, `/status`, and `/events`).
   - Concurrent stdio MCP server multiplexer (up to 32 concurrent requests), per-connection replay/duplicate-call guard, server isolation, and auto-restart monitor.
 - **`crates/snapgent-vscode-mcp` -> `vscode_mcp.exe`**
-  - Native Rust stdio MCP server implementing 28 workspace tools (file operations, atomic `apply_patch`, search, symbol outline, Git, safe project scripts, and commands).
+  - Native Rust stdio MCP server implementing 28 workspace tools (file operations, atomic `apply_patch`, search, symbol outline, Git, safe project scripts, and commands). Set `ZS_ALLOW_DISK_READS=1` (enabled by `setup-config.ps1` unless `ZS_ALLOW_DISK_READS=0` is set) to allow read-only tools (`read_file`, `list_dir`, `find_files`, `search_files`, etc.) to inspect absolute local drive paths (`C:/...`, `D:/...`, `~/...`) outside the active workspace while keeping writes/edits/deletes confined to the workspace root.
   - Native Win32 process detection (`CreateToolhelp32Snapshot`, zero `tasklist.exe` subprocess spawning) supporting **VS Code**, **VS Code Insiders**, **VSCodium**, **Antigravity IDE**, **Cursor**, **Windsurf**, **Trae**, **Kiro**, **Positron**, and **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, PhpStorm, CLion, GoLand, RustRover, Rider, DataGrip, RubyMine, Android Studio), plus `ZS_WORKSPACE` / `VSCODE_WORKSPACE` overrides for headless use or other editors such as Zed.
 - **`extension/` -> `extension/dist/`**
   - Manifest V3 browser extension (Chromium and Firefox 128+) written in TypeScript and bundled with `esbuild`.

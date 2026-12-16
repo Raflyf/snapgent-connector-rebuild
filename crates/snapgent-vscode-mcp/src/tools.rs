@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde_json::{Value, json};
 use walkdir::WalkDir;
 
-use crate::workspace::{active_workspace_folder, normalize_target, relative_posix};
+use crate::workspace::{active_workspace_folder, display_target, normalize_target, relative_posix, resolve_read_target};
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -23,6 +23,8 @@ const IGNORED_DIRS: &[&str] = &[
     "dist",
     "build",
     "target",
+    "$Recycle.Bin",
+    "System Volume Information",
 ];
 const MAX_RESULTS: usize = 500;
 const MAX_FILE_CHARS: usize = 200_000;
@@ -226,7 +228,7 @@ pub fn get_project_info(root: &Path) -> Value {
 }
 
 pub fn list_dir(root: &Path, path: &str) -> Result<Value, String> {
-    let target = normalize_target(path, root)?;
+    let target = resolve_read_target(path, root)?;
     if !target.exists() {
         return Err(format!("Directory not found: {path}"));
     }
@@ -252,7 +254,7 @@ pub fn list_dir(root: &Path, path: &str) -> Result<Value, String> {
         .map(|child| {
             json!({
                 "name": child.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-                "path": relative_posix(&child, root),
+                "path": display_target(&child, root),
                 "type": if child.is_dir() { "directory" } else { "file" },
             })
         })
@@ -261,7 +263,7 @@ pub fn list_dir(root: &Path, path: &str) -> Result<Value, String> {
 }
 
 pub fn list_tree(root: &Path, path: &str, max_depth: i64) -> Result<Value, String> {
-    let target = normalize_target(path, root)?;
+    let target = resolve_read_target(path, root)?;
     if !target.is_dir() {
         return Err(format!("Not a directory: {path}"));
     }
@@ -285,7 +287,7 @@ pub fn list_tree(root: &Path, path: &str, max_depth: i64) -> Result<Value, Strin
 
     for entry in walker.flatten() {
         result.push(json!({
-            "path": relative_posix(entry.path(), root),
+            "path": display_target(entry.path(), root),
             "type": if entry.file_type().is_dir() { "directory" } else { "file" },
         }));
         if result.len() >= MAX_RESULTS {
@@ -296,7 +298,7 @@ pub fn list_tree(root: &Path, path: &str, max_depth: i64) -> Result<Value, Strin
 }
 
 pub fn find_files(root: &Path, path: &str, pattern: &str) -> Result<Value, String> {
-    let base = normalize_target(path, root)?;
+    let base = resolve_read_target(path, root)?;
     if !base.exists() {
         return Err(format!("Path not found: {path}"));
     }
@@ -308,7 +310,7 @@ pub fn find_files(root: &Path, path: &str, pattern: &str) -> Result<Value, Strin
         let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let rel_base = relative_posix(&file_path, &base);
         if fnmatch(pattern, name) || fnmatch(pattern, &rel_base) {
-            matches.push(Value::String(relative_posix(&file_path, root)));
+            matches.push(Value::String(display_target(&file_path, root)));
             if matches.len() >= MAX_RESULTS {
                 break;
             }
@@ -324,7 +326,7 @@ pub fn search_files(
     file_pattern: &str,
     case_sensitive: bool,
 ) -> Result<Value, String> {
-    let target = normalize_target(path, root)?;
+    let target = resolve_read_target(path, root)?;
     if !target.exists() {
         return Err(format!("Path not found: {path}"));
     }
@@ -345,7 +347,7 @@ pub fn search_files(
         let Ok(text) = read_text_lossy(&file_path) else {
             continue;
         };
-        let rel = relative_posix(&file_path, root);
+        let rel = display_target(&file_path, root);
         for (idx, line) in text.lines().enumerate() {
             let found = if case_sensitive {
                 line.contains(&needle)
@@ -368,7 +370,7 @@ pub fn search_files(
 }
 
 pub fn read_file(root: &Path, path: &str) -> Result<String, String> {
-    let target = normalize_target(path, root)?;
+    let target = resolve_read_target(path, root)?;
     if !target.is_file() {
         return Err(format!("File not found: {path}"));
     }
@@ -417,7 +419,7 @@ pub fn read_file_lines(root: &Path, path: &str, start_line: i64, end_line: i64) 
 }
 
 pub fn get_file_info(root: &Path, path: &str) -> Result<Value, String> {
-    let target = normalize_target(path, root)?;
+    let target = resolve_read_target(path, root)?;
     if !target.exists() {
         return Err(format!("Path not found: {path}"));
     }
@@ -434,7 +436,7 @@ pub fn get_file_info(root: &Path, path: &str) -> Result<Value, String> {
         .map(|e| format!(".{e}"))
         .unwrap_or_default();
     Ok(json!({
-        "path": relative_posix(&target, root),
+        "path": display_target(&target, root),
         "type": if target.is_dir() { "directory" } else { "file" },
         "size_bytes": meta.len(),
         "modified": modified,
@@ -880,15 +882,15 @@ pub fn catalog() -> Value {
     Value::Array(vec![
         tool("get_workspace_info", "Get the active IDE (VS Code, Antigravity, Cursor, Windsurf, Trae, Kiro, JetBrains) workspace name, path, and Git status.", json!({}), &[]),
         tool("get_project_info", "Inspect common project manifests and package scripts.", json!({}), &[]),
-        tool("list_dir", "List files and folders in the workspace.", json!({"path": s}), &[]),
-        tool("list_tree", "List a bounded tree of workspace files and folders.", json!({"path": s, "max_depth": {"type": "integer", "minimum": 0, "maximum": 8}}), &[]),
-        tool("find_files", "Find workspace files by glob pattern.", json!({"path": s, "pattern": s}), &[]),
-        tool("search_files", "Search text in workspace files.", json!({"path": s, "query": s, "file_pattern": s, "case_sensitive": {"type": "boolean"}}), &["path", "query"]),
-        tool("read_file", "Read a UTF-8 text file in the workspace.", json!({"path": s}), &["path"]),
-        tool("read_files", "Read up to 50 workspace files.", json!({"paths": {"type": "array", "items": s}}), &["paths"]),
-        tool("read_file_lines", "Read a bounded line range from a workspace file.", json!({"path": s, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}), &["path"]),
-        tool("get_file_info", "Get size, type, extension, and modification time for a workspace path.", json!({"path": s}), &["path"]),
-        tool("get_file_outline", "List class and function declarations from a source file.", json!({"path": s}), &["path"]),
+        tool("list_dir", "List files and folders in the workspace or any local disk path (e.g. C:/..., D:/..., ~/...) when disk reads are enabled.", json!({"path": s}), &[]),
+        tool("list_tree", "List a bounded tree of files and folders in the workspace or local disk path.", json!({"path": s, "max_depth": {"type": "integer", "minimum": 0, "maximum": 8}}), &[]),
+        tool("find_files", "Find files by glob pattern in the workspace or a local disk path.", json!({"path": s, "pattern": s}), &[]),
+        tool("search_files", "Search text in workspace or local disk files.", json!({"path": s, "query": s, "file_pattern": s, "case_sensitive": {"type": "boolean"}}), &["path", "query"]),
+        tool("read_file", "Read a UTF-8 text file in the workspace or local disk path (e.g. C:/..., D:/..., ~/...) when disk reads are enabled.", json!({"path": s}), &["path"]),
+        tool("read_files", "Read up to 50 files from the workspace or local disk.", json!({"paths": {"type": "array", "items": s}}), &["paths"]),
+        tool("read_file_lines", "Read a bounded line range from a workspace or local disk file.", json!({"path": s, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}), &["path"]),
+        tool("get_file_info", "Get size, type, extension, and modification time for a workspace or local disk path.", json!({"path": s}), &["path"]),
+        tool("get_file_outline", "List class and function declarations from a workspace or local disk source file.", json!({"path": s}), &["path"]),
         tool("create_file", "Create a new file without overwriting an existing file.", json!({"path": s, "content": s}), &["path"]),
         tool("write_file", "Write or replace a UTF-8 text file inside the workspace.", json!({"path": s, "content": s}), &["path", "content"]),
         tool("edit_file", "Replace an exact text snippet; by default the snippet must be unique.", json!({"path": s, "old_text": s, "new_text": s, "replace_all": {"type": "boolean"}}), &["path", "old_text", "new_text"]),
@@ -1087,5 +1089,29 @@ mod tests {
         assert!(delete_file(&ws, ".").is_err());
         assert!(delete_file(&ws, "../outside.txt").is_err());
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn disk_reads_allow_external_reads_only_and_block_relative_or_write_escapes() {
+        let ws = temp_ws("disk_reads_ws");
+        let ext = temp_ws("disk_reads_ext");
+        fs::write(ext.join("global.md"), "global rule\n").unwrap();
+        let ext_file = ext.join("global.md").to_string_lossy().into_owned();
+        let ext_dir = ext.to_string_lossy().into_owned();
+
+        unsafe { std::env::set_var("ZS_ALLOW_DISK_READS", "1"); }
+        assert_eq!(read_file(&ws, &ext_file).unwrap(), "global rule\n");
+        let listed = list_dir(&ws, &ext_dir).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        // Relative traversal and external writes/deletes stay blocked:
+        assert!(read_file(&ws, "../outside.txt").is_err());
+        assert!(write_file(&ws, &ext_file, "blocked").is_err());
+        assert!(delete_file(&ws, &ext_file).is_err());
+        #[cfg(windows)]
+        assert!(read_file(&ws, r"\\server\share\secret.txt").is_err());
+        unsafe { std::env::remove_var("ZS_ALLOW_DISK_READS"); }
+
+        let _ = fs::remove_dir_all(&ws);
+        let _ = fs::remove_dir_all(&ext);
     }
 }
