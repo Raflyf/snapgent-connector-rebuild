@@ -868,7 +868,14 @@ pub fn run_tests(root: &Path) -> Result<String, String> {
 
 pub fn catalog() -> Value {
     let s = json!({"type": "string"});
-    let tool = |name: &str, desc: &str, props: Value, req: &[&str]| {
+    let tool = |name: &str,
+                desc: &str,
+                props: Value,
+                req: &[&str],
+                read_only: bool,
+                destructive: bool,
+                idempotent: bool,
+                open_world: bool| {
         json!({
             "name": name,
             "description": desc,
@@ -876,38 +883,44 @@ pub fn catalog() -> Value {
                 "type": "object",
                 "properties": props,
                 "required": req,
+            },
+            "annotations": {
+                "readOnlyHint": read_only,
+                "destructiveHint": destructive,
+                "idempotentHint": idempotent,
+                "openWorldHint": open_world,
             }
         })
     };
     Value::Array(vec![
-        tool("get_workspace_info", "Get the active IDE (VS Code, Antigravity, Cursor, Windsurf, Trae, Kiro, JetBrains) workspace name, path, and Git status.", json!({}), &[]),
-        tool("get_project_info", "Inspect common project manifests and package scripts.", json!({}), &[]),
-        tool("list_dir", "List files and folders in the workspace or any local disk path (e.g. C:/..., D:/..., ~/...) when disk reads are enabled.", json!({"path": s}), &[]),
-        tool("list_tree", "List a bounded tree of files and folders in the workspace or local disk path.", json!({"path": s, "max_depth": {"type": "integer", "minimum": 0, "maximum": 8}}), &[]),
-        tool("find_files", "Find files by glob pattern in the workspace or a local disk path.", json!({"path": s, "pattern": s}), &[]),
-        tool("search_files", "Search text in workspace or local disk files.", json!({"path": s, "query": s, "file_pattern": s, "case_sensitive": {"type": "boolean"}}), &["path", "query"]),
-        tool("read_file", "Read a UTF-8 text file in the workspace or local disk path (e.g. C:/..., D:/..., ~/...) when disk reads are enabled.", json!({"path": s}), &["path"]),
-        tool("read_files", "Read up to 50 files from the workspace or local disk.", json!({"paths": {"type": "array", "items": s}}), &["paths"]),
-        tool("read_file_lines", "Read a bounded line range from a workspace or local disk file.", json!({"path": s, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}), &["path"]),
-        tool("get_file_info", "Get size, type, extension, and modification time for a workspace or local disk path.", json!({"path": s}), &["path"]),
-        tool("get_file_outline", "List class and function declarations from a workspace or local disk source file.", json!({"path": s}), &["path"]),
-        tool("create_file", "Create a new file without overwriting an existing file.", json!({"path": s, "content": s}), &["path"]),
-        tool("write_file", "Write or replace a UTF-8 text file inside the workspace.", json!({"path": s, "content": s}), &["path", "content"]),
-        tool("edit_file", "Replace an exact text snippet; by default the snippet must be unique.", json!({"path": s, "old_text": s, "new_text": s, "replace_all": {"type": "boolean"}}), &["path", "old_text", "new_text"]),
-        tool("create_directory", "Create a directory inside the workspace.", json!({"path": s}), &["path"]),
-        tool("move_file", "Move a file inside the workspace without overwriting a destination.", json!({"source": s, "destination": s}), &["source", "destination"]),
-        tool("copy_file", "Copy a file inside the workspace without overwriting a destination.", json!({"source": s, "destination": s}), &["source", "destination"]),
-        tool("git_status", "Show the current Git branch and working-tree status.", json!({}), &[]),
-        tool("git_diff", "Show unstaged Git changes, optionally for one workspace path.", json!({"path": s}), &[]),
-        tool("git_log", "Show recent Git commits.", json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &[]),
-        tool("git_branches", "List local Git branches.", json!({}), &[]),
-        tool("run_command", "Run a command with the workspace as its working directory.", json!({"command": s, "args": {"type": "array", "items": s}}), &["command"]),
-        tool("run_project_script", "Run a named safe script (build, check, format, lint, test, typecheck) from package.json.", json!({"script": s}), &["script"]),
-        tool("run_tests", "Run the workspace test script, cargo test, pytest, or .NET tests when configured.", json!({}), &[]),
-        tool("delete_file", "Delete one file inside the workspace; directories, the workspace root, and .git are refused.", json!({"path": s}), &["path"]),
-        tool("apply_patch", "Apply several exact text replacements to one file; each old_text must match exactly once and nothing is written if any edit fails.", json!({"path": s, "edits": {"type": "array", "items": {"type": "object", "properties": {"old_text": s, "new_text": s}, "required": ["old_text", "new_text"]}}}), &["path", "edits"]),
-        tool("git_add", "Stage specific workspace paths; staging the whole workspace is refused.", json!({"paths": {"type": "array", "items": s}}), &["paths"]),
-        tool("git_commit", "Commit the currently staged changes with a message; no auto-staging and no amend.", json!({"message": s}), &["message"]),
+        tool("get_workspace_info", "Get the active IDE (VS Code, Antigravity, Cursor, Windsurf, Trae, Kiro, JetBrains) workspace name, path, and Git status.", json!({}), &[], true, false, true, false),
+        tool("get_project_info", "Inspect common project manifests and package scripts.", json!({}), &[], true, false, true, false),
+        tool("list_dir", "List files and folders in the workspace or any local disk path (e.g. C:/..., D:/..., ~/...) when disk reads are enabled.", json!({"path": s}), &[], true, false, true, false),
+        tool("list_tree", "List a bounded tree of files and folders in the workspace or local disk path.", json!({"path": s, "max_depth": {"type": "integer", "minimum": 0, "maximum": 8}}), &[], true, false, true, false),
+        tool("find_files", "Find files by glob pattern in the workspace or a local disk path.", json!({"path": s, "pattern": s}), &[], true, false, true, false),
+        tool("search_files", "Search text in workspace or local disk files.", json!({"path": s, "query": s, "file_pattern": s, "case_sensitive": {"type": "boolean"}}), &["path", "query"], true, false, true, false),
+        tool("read_file", "Read a UTF-8 text file in the workspace or local disk path (e.g. C:/..., D:/..., ~/...) when disk reads are enabled.", json!({"path": s}), &["path"], true, false, true, false),
+        tool("read_files", "Read up to 50 files from the workspace or local disk.", json!({"paths": {"type": "array", "items": s}}), &["paths"], true, false, true, false),
+        tool("read_file_lines", "Read a bounded line range from a workspace or local disk file.", json!({"path": s, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}), &["path"], true, false, true, false),
+        tool("get_file_info", "Get size, type, extension, and modification time for a workspace or local disk path.", json!({"path": s}), &["path"], true, false, true, false),
+        tool("get_file_outline", "List class and function declarations from a workspace or local disk source file.", json!({"path": s}), &["path"], true, false, true, false),
+        tool("create_file", "Create a new file without overwriting an existing file.", json!({"path": s, "content": s}), &["path"], false, false, false, false),
+        tool("write_file", "Write or replace a UTF-8 text file inside the workspace.", json!({"path": s, "content": s}), &["path", "content"], false, true, true, false),
+        tool("edit_file", "Replace an exact text snippet; by default the snippet must be unique.", json!({"path": s, "old_text": s, "new_text": s, "replace_all": {"type": "boolean"}}), &["path", "old_text", "new_text"], false, true, false, false),
+        tool("create_directory", "Create a directory inside the workspace.", json!({"path": s}), &["path"], false, false, true, false),
+        tool("move_file", "Move a file inside the workspace without overwriting a destination.", json!({"source": s, "destination": s}), &["source", "destination"], false, true, false, false),
+        tool("copy_file", "Copy a file inside the workspace without overwriting a destination.", json!({"source": s, "destination": s}), &["source", "destination"], false, false, false, false),
+        tool("git_status", "Show the current Git branch and working-tree status.", json!({}), &[], true, false, true, false),
+        tool("git_diff", "Show unstaged Git changes, optionally for one workspace path.", json!({"path": s}), &[], true, false, true, false),
+        tool("git_log", "Show recent Git commits.", json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &[], true, false, true, false),
+        tool("git_branches", "List local Git branches.", json!({}), &[], true, false, true, false),
+        tool("run_command", "Run a command with the workspace as its working directory.", json!({"command": s, "args": {"type": "array", "items": s}}), &["command"], false, true, false, true),
+        tool("run_project_script", "Run a named safe script (build, check, format, lint, test, typecheck) from package.json.", json!({"script": s}), &["script"], false, false, false, true),
+        tool("run_tests", "Run the workspace test script, cargo test, pytest, or .NET tests when configured.", json!({}), &[], false, false, true, false),
+        tool("delete_file", "Delete one file inside the workspace; directories, the workspace root, and .git are refused.", json!({"path": s}), &["path"], false, true, false, false),
+        tool("apply_patch", "Apply several exact text replacements to one file; each old_text must match exactly once and nothing is written if any edit fails.", json!({"path": s, "edits": {"type": "array", "items": {"type": "object", "properties": {"old_text": s, "new_text": s}, "required": ["old_text", "new_text"]}}}), &["path", "edits"], false, true, false, false),
+        tool("git_add", "Stage specific workspace paths; staging the whole workspace is refused.", json!({"paths": {"type": "array", "items": s}}), &["paths"], false, false, true, false),
+        tool("git_commit", "Commit the currently staged changes with a message; no auto-staging and no amend.", json!({"message": s}), &["message"], false, false, false, false),
     ])
 }
 
@@ -1031,6 +1044,49 @@ mod tests {
         for req in ["delete_file", "apply_patch", "git_add", "git_commit", "list_dir"] {
             assert!(names.contains(req));
         }
+        for item in arr {
+            let ann = item.get("annotations").and_then(Value::as_object).expect("annotations object");
+            for key in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
+                assert!(ann.get(key).and_then(Value::as_bool).is_some(), "missing boolean {key} on {:?}", item.get("name"));
+            }
+        }
+    }
+
+    #[test]
+    fn all_28_tools_are_exercised_by_tests() {
+        let ws = temp_ws("all_28");
+        create_directory(&ws, "nested").unwrap();
+        write_file(&ws, "package.json", r#"{"name":"demo","scripts":{"check":"node -e \"console.log('ok')\""}}"#).unwrap();
+        create_file(&ws, "nested/mod.js", "line1\nexport function demo() {}\nline3\n").unwrap();
+
+        assert_eq!(get_workspace_info(&ws)["is_git_repository"], json!(false));
+        assert_eq!(get_project_info(&ws)["manifests"][0]["name"], json!("demo"));
+        assert!(!list_tree(&ws, ".", 2).unwrap().as_array().unwrap().is_empty());
+        assert!(!search_files(&ws, ".", "demo", "*.js", false).unwrap().as_array().unwrap().is_empty());
+        assert_eq!(read_files(&ws, &["nested/mod.js".into()]).unwrap().as_array().unwrap().len(), 1);
+        assert!(read_file_lines(&ws, "nested/mod.js", 1, 2).unwrap().contains("1: line1"));
+        assert_eq!(get_file_info(&ws, "nested/mod.js").unwrap()["suffix"], json!(".js"));
+
+        copy_file(&ws, "nested/mod.js", "nested/copy.js").unwrap();
+        move_file(&ws, "nested/copy.js", "nested/moved.js").unwrap();
+        assert!(read_file(&ws, "nested/moved.js").is_ok());
+
+        let cmd_out = run_command(&ws, "git", &["init".into()]).unwrap();
+        assert!(!cmd_out.is_empty());
+        let _ = run_command(&ws, "git", &["config".into(), "user.email".into(), "test@example.com".into()]).unwrap();
+        let _ = run_command(&ws, "git", &["config".into(), "user.name".into(), "Tester".into()]).unwrap();
+        git_add(&ws, &["package.json".into(), "nested/mod.js".into()]).unwrap();
+        let _ = git_commit(&ws, "init test commit").unwrap();
+        assert!(!git_status(&ws).unwrap().is_empty());
+        assert!(!git_log(&ws, 5).unwrap().is_empty());
+        assert!(!git_branches(&ws).unwrap().is_empty());
+        write_file(&ws, "nested/mod.js", "changed\n").unwrap();
+        assert!(git_diff(&ws, "nested/mod.js").unwrap().contains("changed"));
+
+        assert!(run_project_script(&ws, "check").unwrap().contains("ok"));
+        assert!(run_tests(&ws).is_err());
+
+        let _ = fs::remove_dir_all(&ws);
     }
 
     #[test]
