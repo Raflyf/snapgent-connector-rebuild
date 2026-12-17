@@ -180,6 +180,7 @@ html.zs-light #zs-bar.zs-bar-anchored {
   transition: background 0.14s ease;
 }
 #zs-unstable:hover { background: rgba(44, 37, 16, 0.98); }
+#zs-unstable[hidden], :root:root #zs-unstable[hidden] { display: none !important; }
 html.zs-light #zs-unstable {
   color: #92610a; background: rgba(255, 251, 240, 0.98);
   border-color: rgba(180, 130, 10, 0.45);
