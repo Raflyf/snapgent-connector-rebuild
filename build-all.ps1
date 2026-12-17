@@ -1,8 +1,15 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw "Rust toolchain (cargo) was not found in PATH. Install from https://rustup.rs/ or use a prebuilt GitHub Release ZIP."
+}
+if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+    throw "Node.js / npm was not found in PATH. Install Node.js 22+ from https://nodejs.org/."
+}
+
 Write-Host "[1/3] Building Rust release binaries (bridge.exe, vscode_mcp.exe)..."
-cargo build --release
+cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory

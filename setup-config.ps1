@@ -1,5 +1,5 @@
 param(
-    [string]$RobloxVersionsPath = (Join-Path $env:LOCALAPPDATA "Roblox\Versions"),
+    [string]$RobloxVersionsPath = $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Roblox\Versions" } else { "" }),
     [string]$ConfigPath = (Join-Path $PSScriptRoot "config.json"),
     [switch]$IncludeInstalledHarnesses = ($env:ZS_AUTO_HARNESSES -eq "1")
 )
@@ -79,14 +79,52 @@ if (-not (Test-Path -LiteralPath $vscodeMcp -PathType Leaf)) {
     throw "Rust vscode_mcp.exe was not found at '$vscodeMcp'. Run build-all.ps1 first."
 }
 
+$configuration = $null
 if (Test-Path -LiteralPath $ConfigPath) {
-    $configuration = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
-    if (-not $configuration.PSObject.Properties["mcpServers"]) {
-        $configuration | Add-Member -MemberType NoteProperty -Name mcpServers -Value ([pscustomobject]@{})
+    try {
+        $rawCfg = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction Stop
+        if ($rawCfg -and $rawCfg.Trim()) {
+            $configuration = $rawCfg | ConvertFrom-Json -ErrorAction Stop
+        }
+    } catch {
+        Write-Warning "Existing config.json was invalid JSON and will be regenerated."
+        $configuration = $null
     }
-} else {
+}
+if (-not $configuration) {
     $configuration = [pscustomobject]@{
         mcpServers = [pscustomobject]@{}
+    }
+} elseif (-not $configuration.PSObject.Properties["mcpServers"] -or -not $configuration.mcpServers) {
+    Set-ConfigProperty -Object $configuration -Name "mcpServers" -Value ([pscustomobject]@{})
+}
+
+# Remove stale auto-detected entries whose binary no longer exists on this machine
+foreach ($managedKey in @("claude", "codex", "roblox", "figcraft", "rea", "word", "agx")) {
+    $prop = $configuration.mcpServers.PSObject.Properties[$managedKey]
+    if (-not $prop -or -not $prop.Value) { continue }
+    $cmdPath = [string]$prop.Value.command
+    $exists = $false
+    if ($cmdPath) {
+        if ([System.IO.Path]::IsPathRooted($cmdPath)) {
+            $exists = Test-Path -LiteralPath $cmdPath -PathType Leaf
+            if ($exists -and $prop.Value.args -and $prop.Value.args.Count -gt 0) {
+                $firstArg = [string]$prop.Value.args[0]
+                if ($firstArg -eq "-B" -and $prop.Value.args.Count -gt 1) {
+                    $scriptArg = [string]$prop.Value.args[1]
+                    if ([System.IO.Path]::IsPathRooted($scriptArg) -and -not (Test-Path -LiteralPath $scriptArg -PathType Leaf)) {
+                        $exists = $false
+                    }
+                } elseif ([System.IO.Path]::IsPathRooted($firstArg) -and -not (Test-Path -LiteralPath $firstArg -PathType Leaf)) {
+                    $exists = $false
+                }
+            }
+        } else {
+            $exists = [bool](Get-Command $cmdPath -ErrorAction SilentlyContinue | Select-Object -First 1)
+        }
+    }
+    if (-not $exists) {
+        $configuration.mcpServers.PSObject.Properties.Remove($managedKey)
     }
 }
 
@@ -171,9 +209,11 @@ if (Test-ProcessRunning -Processes $runningProcs -ExeNames @("opencode.exe", "op
 }
 
 # Optional: Roblox Studio MCP
-$studioMcp = Get-ChildItem -Path (Join-Path $RobloxVersionsPath "version-*\StudioMCP.exe") -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
+$studioMcp = if ($RobloxVersionsPath -and (Test-Path -LiteralPath $RobloxVersionsPath)) {
+    Get-ChildItem -Path (Join-Path $RobloxVersionsPath "version-*\StudioMCP.exe") -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+} else { $null }
 if ($studioMcp) {
     Set-ConfigProperty -Object $configuration.mcpServers -Name "roblox" -Value ([pscustomobject]@{
         command = $studioMcp.FullName
@@ -187,11 +227,13 @@ if ($studioMcp) {
 $figcraftCandidates = @()
 $figOnPath = Get-Command figcraft-cli.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($figOnPath) { $figcraftCandidates += $figOnPath.Source }
-$figcraftCandidates += @(
-    (Join-Path $env:LOCALAPPDATA "Programs\ArtCraft\FigCraft\figcraft-cli.exe"),
-    (Join-Path $env:ProgramFiles "ArtCraft\FigCraft\figcraft-cli.exe"),
-    (Join-Path $env:ProgramFiles "FigCraft\figcraft-cli.exe")
-)
+if ($env:LOCALAPPDATA) { $figcraftCandidates += (Join-Path $env:LOCALAPPDATA "Programs\ArtCraft\FigCraft\figcraft-cli.exe") }
+if ($env:ProgramFiles) {
+    $figcraftCandidates += @(
+        (Join-Path $env:ProgramFiles "ArtCraft\FigCraft\figcraft-cli.exe"),
+        (Join-Path $env:ProgramFiles "FigCraft\figcraft-cli.exe")
+    )
+}
 $figcraftCli = $figcraftCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
 if ($figcraftCli) {
     Set-ConfigProperty -Object $configuration.mcpServers -Name "figcraft" -Value ([pscustomobject]@{
@@ -221,18 +263,22 @@ if ($reaNode) {
 
 # Optional: Word MCP (prefer direct installed/cached word_mcp_server.exe to avoid uvx cache locks/Access Denied on Windows)
 $wordCandidates = @()
-foreach ($archiveRoot in @(
-    (Join-Path $env:LOCALAPPDATA "uv\cache-snapgent\archive-v0"),
-    (Join-Path $env:LOCALAPPDATA "uv\cache\archive-v0")
-)) {
+$archiveRoots = @()
+if ($env:LOCALAPPDATA) {
+    $archiveRoots += @(
+        (Join-Path $env:LOCALAPPDATA "uv\cache-snapgent\archive-v0"),
+        (Join-Path $env:LOCALAPPDATA "uv\cache\archive-v0")
+    )
+}
+foreach ($archiveRoot in $archiveRoots) {
     if (Test-Path -LiteralPath $archiveRoot) {
         $wordCandidates += Get-ChildItem -Path $archiveRoot -Recurse -Filter "word_mcp_server.exe" -File -ErrorAction SilentlyContinue
     }
 }
-foreach ($directPath in @(
-    (Join-Path $env:APPDATA "uv\tools\office-word-mcp-server\Scripts\word_mcp_server.exe"),
-    (Join-Path $env:USERPROFILE ".local\bin\word_mcp_server.exe")
-)) {
+$directWordPaths = @()
+if ($env:APPDATA) { $directWordPaths += (Join-Path $env:APPDATA "uv\tools\office-word-mcp-server\Scripts\word_mcp_server.exe") }
+if ($env:USERPROFILE) { $directWordPaths += (Join-Path $env:USERPROFILE ".local\bin\word_mcp_server.exe") }
+foreach ($directPath in $directWordPaths) {
     if (Test-Path -LiteralPath $directPath) {
         $wordCandidates += Get-Item -LiteralPath $directPath -ErrorAction SilentlyContinue
     }
@@ -255,7 +301,7 @@ if ($cachedWord) {
 } else {
     $wordUvx = Get-Command uvx.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($wordUvx) {
-        $uvCacheDir = Join-Path $env:LOCALAPPDATA "uv\cache-snapgent"
+        $uvCacheDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "uv\cache-snapgent" } else { Join-Path ([System.IO.Path]::GetTempPath()) "snapgent-uv-cache" }
         $uvCacheWritable = $false
         try {
             New-Item -ItemType Directory -Path $uvCacheDir -Force -ErrorAction Stop | Out-Null
@@ -284,11 +330,13 @@ $agxCandidates = @()
 if ($env:AGX_ROOT -and $env:AGX_ROOT.Trim()) {
     $agxCandidates += $env:AGX_ROOT.Trim()
 }
-$agxCandidates += @(
-    (Join-Path (Split-Path $PSScriptRoot -Parent) "agx"),
-    (Join-Path $env:USERPROFILE "agx"),
-    (Join-Path $env:USERPROFILE ".agx")
-)
+$agxCandidates += (Join-Path (Split-Path $PSScriptRoot -Parent) "agx")
+if ($env:USERPROFILE) {
+    $agxCandidates += @(
+        (Join-Path $env:USERPROFILE "agx"),
+        (Join-Path $env:USERPROFILE ".agx")
+    )
+}
 $agxConfigured = $false
 foreach ($agxRoot in ($agxCandidates | Select-Object -Unique)) {
     if (-not $agxRoot) { continue }
@@ -312,7 +360,7 @@ foreach ($agxRoot in ($agxCandidates | Select-Object -Unique)) {
     break
 }
 
-if (-not $agxConfigured) {
+if (-not $agxConfigured -and $env:USERPROFILE) {
     $pluginMcpPath = Join-Path $env:USERPROFILE ".gemini\config\plugins\agx-relay\mcp_config.json"
     if (Test-Path -LiteralPath $pluginMcpPath -PathType Leaf) {
         try {

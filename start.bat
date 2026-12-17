@@ -6,14 +6,36 @@ cd /d "%~dp0"
 
 if not exist "%~dp0logs" mkdir "%~dp0logs" >nul 2>nul
 
-if not exist "%~dp0bridge.exe" (
+if not exist "%~dp0bridge.exe" goto :need_build
+if not exist "%~dp0vscode_mcp.exe" goto :need_build
+if not exist "%~dp0extension\dist\manifest.json" goto :need_build
+goto :binaries_ready
+
+:need_build
+echo.
+echo   Prebuilt binaries or extension\dist not found.
+where cargo >nul 2>nul
+if errorlevel 1 goto :missing_toolchain
+where node >nul 2>nul
+if errorlevel 1 goto :missing_toolchain
+echo   Running build-all.ps1 for first-time setup...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0build-all.ps1"
+if errorlevel 1 (
     echo.
-    echo   ERROR: bridge.exe not found next to start.bat.
-    echo   Run build-all.ps1 first to build the Rust binaries.
-    echo.
+    echo   ERROR: First-time build failed.
     pause
     exit /b 1
 )
+goto :binaries_ready
+
+:missing_toolchain
+echo   ERROR: Missing bridge.exe / vscode_mcp.exe / extension\dist.
+echo   Install Rust (rustup.rs) + Node.js, or download the prebuilt Windows ZIP from GitHub Releases.
+echo.
+pause
+exit /b 1
+
+:binaries_ready
 
 echo.
 echo   Configuring MCP servers...
