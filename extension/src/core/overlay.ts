@@ -1286,12 +1286,20 @@ var ZSOverlay: Record<string, any> = (() => {
       if (!u) return;
       if (!bar || bar.style.display === "none") { if (!u.hidden) u.hidden = true; return; }
       const br = bar.getBoundingClientRect();
-      if (!br.width) { if (!u.hidden) u.hidden = true; return; }
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      // Hide when the bar is off-screen (scrolled away / clipped) so the pill never
+      // gets clamped to the viewport edge and floats over unrelated page content.
+      if (!br.width || br.bottom < 0 || br.top > vh || br.right < 0 || br.left > vw || br.top < uhGuard()) {
+        if (!u.hidden) u.hidden = true;
+        return;
+      }
       if (u.hidden) u.hidden = false;
       const uh = u.offsetHeight || 20;
       u.style.left = Math.round(br.left) + "px";
-      u.style.top = Math.round(Math.max(4, br.top - uh - 5)) + "px";
+      u.style.top = Math.round(br.top - uh - 5) + "px";
     }
+    const uhGuard = () => (unstableEl && unstableEl.offsetHeight ? unstableEl.offsetHeight : 20) + 9;
 
     // Position of the collapsed-status button: OUTSIDE the text input, pinned
     // above the composer's right edge (same band the bar occupies when open), so
@@ -1380,17 +1388,8 @@ var ZSOverlay: Record<string, any> = (() => {
       if (dotBtn && !dotBtn.hidden) dotBtn.hidden = true;
 
       // The instability warning floats just ABOVE the bar (not inside it), so it
-      // never crowds the row on narrow composers like Gemini. Positioned from the
-      // bar's current rect every frame - works in all bar modes since it only
-      // reads where the bar ended up. One frame of lag is imperceptible.
-      placeUnstable();
-
-      // While a bot-check challenge OR a blocking modal (login / consent) is on
-      // screen, get fully out of the way: the (often transparent) anchored bar is
-      // a real full-width element over the composer's top edge and would silently
-      // intercept clicks on the challenge's / modal's buttons (e.g. "Continue with
-      // Google" at sign-in). Hide the bar and drop the reserved padding strip; it
-      // reappears on the next frame once the overlay clears.
+      // never crowds the row on narrow composers like Gemini. Placed AFTER the
+      // hide checks below so it never trails a bar that was just hidden.
       if (
         (P.captchaPresent && P.captchaPresent()) ||
         (P.overlayBlocking && P.overlayBlocking()) ||
@@ -1399,8 +1398,10 @@ var ZSOverlay: Record<string, any> = (() => {
         bar.style.display = "none";
         clearAnchorPad();
         if (menuEl) menuEl.hidden = true;
+        if (unstableEl && !unstableEl.hidden) unstableEl.hidden = true;
         return;
       }
+      queueMicrotask(placeUnstable);
 
       // Preferred: in-flow mount inside the composer (no overlap, full width).
       const mount = computeBarMount();
