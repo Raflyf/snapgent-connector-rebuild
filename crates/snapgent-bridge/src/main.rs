@@ -628,6 +628,31 @@ fn load_or_init_settings(config_path: &Path) -> Result<BridgeSettings, String> {
     })
 }
 
+fn sync_extension_token(root: &Path, auth_token: &str) -> bool {
+    let dist_dir = root.join("extension").join("dist");
+    if auth_token.trim().is_empty() || !dist_dir.is_dir() {
+        return false;
+    }
+    let out_path = dist_dir.join("bridge-token.json");
+    let content = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({ "token": auth_token })).unwrap_or_default()
+    );
+    if fs::read_to_string(&out_path).ok().as_deref() == Some(content.as_str()) {
+        return true;
+    }
+    let tmp = dist_dir.join("bridge-token.json.tmp");
+    if fs::write(&tmp, content.as_bytes()).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, &out_path).is_ok()
+}
+
 struct Bridge {
     config_path: PathBuf,
     port: u16,
@@ -1526,6 +1551,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let token_synced = sync_extension_token(&root, &settings.auth_token);
     let hub = EventHub::new();
     let bridge = Bridge::new(root.clone(), port, &settings, Arc::clone(&hub), Arc::clone(&logger));
 
@@ -1540,7 +1566,13 @@ async fn main() {
 
     (logger)(&format!("snapgent bridge v{BRIDGE_VERSION}"));
     if settings.token_generated {
-        (logger)("[auth] generated CSPRNG auth_token in config.json; paste it into the extension popup");
+        if token_synced {
+            (logger)("[auth] generated CSPRNG auth_token in config.json and auto-synced to extension/dist/bridge-token.json (reload extension once)");
+        } else {
+            (logger)("[auth] generated CSPRNG auth_token in config.json; paste it into the extension popup");
+        }
+    } else if token_synced {
+        (logger)("[auth] token authentication enabled (auto-synced to extension/dist/bridge-token.json)");
     } else {
         (logger)("[auth] token authentication enabled (stored in config.json)");
     }

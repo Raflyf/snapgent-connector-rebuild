@@ -111,9 +111,18 @@ if (-not $existingToken -or -not $existingToken.Trim()) {
     }
     $newToken = ($tokenBytes | ForEach-Object { $_.ToString("x2") }) -join ""
     Set-ConfigProperty -Object $configuration -Name "auth_token" -Value $newToken
-    Write-Host "Generated CSPRNG auth_token in config.json (paste into the snapgent popup on first run)."
+    Write-Host "Generated CSPRNG auth_token in config.json."
 } else {
     Write-Host "Existing bridge auth_token preserved in config.json."
+}
+$activeToken = [string]$configuration.auth_token
+$extDistDir = Join-Path $PSScriptRoot "extension\dist"
+if ($activeToken -and (Test-Path -LiteralPath $extDistDir -PathType Container)) {
+    $tokenFile = Join-Path $extDistDir "bridge-token.json"
+    $tokenJson = ConvertTo-Json -InputObject ([pscustomobject]@{ token = $activeToken })
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($tokenFile, "$tokenJson`n", $utf8NoBom)
+    Write-Host "Auto-synced auth_token to extension\dist\bridge-token.json (no manual paste needed)."
 }
 if (-not $configuration.PSObject.Properties["allow_config_mutation"]) {
     Set-ConfigProperty -Object $configuration -Name "allow_config_mutation" -Value $false

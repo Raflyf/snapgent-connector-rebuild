@@ -113,18 +113,41 @@ let tokenLoaded = false;
 let authRequired = false;
 let failedHandshakes = 0;
 let wsOpenedOnce = false;
+let bundledReloadAttempted = false;
+
+async function readBundledBridgeToken(): Promise<string> {
+  try {
+    if (typeof chrome === "undefined" || !chrome.runtime || typeof chrome.runtime.getURL !== "function") {
+      return "";
+    }
+    const resp = await fetch(chrome.runtime.getURL("bridge-token.json"), { cache: "no-store" });
+    if (!resp.ok) return "";
+    const data = await resp.json();
+    return data && typeof data.token === "string" ? data.token.trim() : "";
+  } catch {
+    return "";
+  }
+}
 
 const tokenReady = new Promise<void>((resolve) => {
   try {
-    chrome.storage.local.get(TOKEN_STORAGE_KEY, (res) => {
+    chrome.storage.local.get(TOKEN_STORAGE_KEY, async (res) => {
       const saved = res && res[TOKEN_STORAGE_KEY];
-      if (typeof saved === "string") bridgeToken = saved.trim();
+      if (typeof saved === "string" && saved.trim()) {
+        bridgeToken = saved.trim();
+      } else {
+        const bundled = await readBundledBridgeToken();
+        if (bundled) bridgeToken = bundled;
+      }
       tokenLoaded = true;
       resolve();
     });
   } catch {
-    tokenLoaded = true;
-    resolve();
+    readBundledBridgeToken().then((bundled) => {
+      if (bundled) bridgeToken = bundled;
+      tokenLoaded = true;
+      resolve();
+    });
   }
 });
 
@@ -168,6 +191,21 @@ function connect() {
     return;
   }
   if (!bridgeToken) {
+    if (!bundledReloadAttempted) {
+      bundledReloadAttempted = true;
+      readBundledBridgeToken().then((bundled) => {
+        if (bundled) {
+          bridgeToken = bundled;
+          authRequired = false;
+          connect();
+        } else {
+          authRequired = true;
+          connected = false;
+          broadcastStatus();
+        }
+      });
+      return;
+    }
     authRequired = true;
     connected = false;
     broadcastStatus();
@@ -194,6 +232,7 @@ function connect() {
     wsOpenedOnce = true;
     authRequired = false;
     failedHandshakes = 0;
+    bundledReloadAttempted = false;
     reconnectDelay = RECONNECT_MIN;
     lastMessageAt = Date.now();
     log("connected to bridge at " + baseUrl);
@@ -222,6 +261,17 @@ function connect() {
     bridgeVersion = null;
     if (!wsOpenedOnce && bridgeToken) {
       failedHandshakes++;
+      if (failedHandshakes === 2 && !bundledReloadAttempted) {
+        bundledReloadAttempted = true;
+        readBundledBridgeToken().then((bundled) => {
+          if (bundled && bundled !== bridgeToken) {
+            bridgeToken = bundled;
+            failedHandshakes = 0;
+            authRequired = false;
+            reconnectDelay = RECONNECT_MIN;
+          }
+        });
+      }
       if (failedHandshakes >= 3) authRequired = true;
     }
     stopHeartbeat();
