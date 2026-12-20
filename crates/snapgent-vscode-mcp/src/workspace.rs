@@ -737,33 +737,178 @@ fn is_local_absolute(path: &Path) -> bool {
     }
 }
 
+pub fn is_sensitive_path(path: &Path) -> bool {
+    let lower_comps: Vec<String> = path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+
+    const SENSITIVE_DIRS: &[&str] = &[
+        ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".gcloud",
+    ];
+    if lower_comps.iter().any(|c| SENSITIVE_DIRS.contains(&c.as_str())) {
+        return true;
+    }
+
+    let Some(file_name) = lower_comps.last() else {
+        return false;
+    };
+
+    // .env and .env.* (allow safe example/template files)
+    const ENV_ALLOWLIST: &[&str] = &[
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.dist",
+    ];
+    if file_name == ".env"
+        || (file_name.starts_with(".env.") && !ENV_ALLOWLIST.contains(&file_name.as_str()))
+    {
+        return true;
+    }
+
+    // SSH private/key files
+    if file_name.starts_with("id_rsa")
+        || file_name.starts_with("id_ed25519")
+        || file_name.starts_with("id_ecdsa")
+        || file_name.starts_with("id_dsa")
+    {
+        return true;
+    }
+
+    // Key/cert/keystore extensions
+    if let Some((_, ext)) = file_name.rsplit_once('.')
+        && matches!(ext, "pem" | "key" | "pfx" | "p12" | "jks" | "keystore" | "kdbx")
+    {
+        return true;
+    }
+
+    // Exact credential/cookie/token filenames
+    const EXACT_SENSITIVE: &[&str] = &[
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".git-credentials",
+        "credentials.json",
+        "client_secret.json",
+        "service-account.json",
+        "cookie.txt",
+        "cookies.txt",
+        "cookies.sqlite",
+        "cookies.sqlite-wal",
+        "cookies.sqlite-shm",
+        "login data",
+        "local state",
+        "logins.json",
+        "key4.db",
+        "bridge.token",
+    ];
+    if EXACT_SENSITIVE.contains(&file_name.as_str()) {
+        return true;
+    }
+
+    // Browser DB files with generic names
+    if matches!(file_name.as_str(), "cookies" | "cookies-journal" | "web data") {
+        const BROWSER_MARKERS: &[&str] = &[
+            "chrome",
+            "google",
+            "edge",
+            "brave",
+            "bravesoftware",
+            "chromium",
+            "opera",
+            "vivaldi",
+            "firefox",
+            "mozilla",
+            "user data",
+            "default",
+            "network",
+        ];
+        if lower_comps[..lower_comps.len().saturating_sub(1)]
+            .iter()
+            .any(|c| BROWSER_MARKERS.contains(&c.as_str()))
+        {
+            return true;
+        }
+    }
+
+    // Snapgent's own config.json (contains auth_token and MCP server env vars)
+    if file_name == "config.json"
+        && let Some(parent) = path.parent()
+    {
+        if parent.join("bridge.exe").exists()
+            || parent.join("vscode_mcp.exe").exists()
+            || parent.join("bridge").exists()
+        {
+            return true;
+        }
+        if let Ok(exe) = env::current_exe()
+            && let Some(exe_dir) = exe.parent()
+            && path_starts_with_ci(parent, exe_dir)
+            && exe_dir == parent
+        {
+            return true;
+        }
+        if let Ok(bridge_root) = env::var("ZS_BRIDGE_ROOT")
+            && !bridge_root.trim().is_empty()
+        {
+            let br = PathBuf::from(bridge_root.trim());
+            let br_norm = canonical_clean(&br).unwrap_or_else(|| lexical_normalize(&br));
+            let p_norm = canonical_clean(parent).unwrap_or_else(|| lexical_normalize(parent));
+            if path_starts_with_ci(&p_norm, &br_norm) && path_starts_with_ci(&br_norm, &p_norm) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+pub fn is_protected_path(path: &Path, root: &Path) -> bool {
+    let is_vcs = |p: &Path| {
+        p.components().any(|c| match c {
+            Component::Normal(n) => {
+                let s = n.to_string_lossy().to_ascii_lowercase();
+                matches!(s.as_str(), ".git" | ".hg" | ".svn")
+            }
+            _ => false,
+        })
+    };
+    let rel = relative_posix(path, root);
+    is_vcs(Path::new(&rel)) || is_vcs(path)
+}
+
 /// Resolve a path for read-only tools. Relative paths remain confined to `root`, while
 /// explicit local absolute paths (e.g. `C:/...`, `D:/...`, `~/...`) are allowed when
-/// `ZS_ALLOW_DISK_READS=1`. Network UNC paths remain rejected.
+/// `ZS_ALLOW_DISK_READS=1`. Network UNC paths and sensitive secret files remain rejected.
 pub fn resolve_read_target(rel_or_abs: &str, root: &Path) -> Result<PathBuf, String> {
-    if rel_or_abs.trim().is_empty() {
-        return normalize_target(".", root);
-    }
-    let expanded = expand_tilde(rel_or_abs);
-    let cand = expanded.as_deref().unwrap_or_else(|| Path::new(rel_or_abs));
-    if !cand.is_absolute() {
-        return normalize_target(rel_or_abs, root);
-    }
-    if let Some(cand_str) = cand.to_str()
-        && let Ok(inside) = normalize_target(cand_str, root)
-    {
-        return Ok(inside);
-    }
-    if !allow_disk_reads() || !is_local_absolute(cand) {
-        return Err(format!("Path escapes workspace root: {rel_or_abs}"));
-    }
-    let resolved = if cand.exists() {
-        canonical_clean(cand).ok_or_else(|| format!("cannot resolve path: {rel_or_abs}"))?
+    let resolved = if rel_or_abs.trim().is_empty() {
+        normalize_target(".", root)?
     } else {
-        lexical_normalize(cand)
+        let expanded = expand_tilde(rel_or_abs);
+        let cand = expanded.as_deref().unwrap_or_else(|| Path::new(rel_or_abs));
+        if !cand.is_absolute() {
+            normalize_target(rel_or_abs, root)?
+        } else if let Some(cand_str) = cand.to_str()
+            && let Ok(inside) = normalize_target(cand_str, root)
+        {
+            inside
+        } else {
+            if !allow_disk_reads() || !is_local_absolute(cand) {
+                return Err(format!("Path escapes workspace root: {rel_or_abs}"));
+            }
+            let r = resolve_with_existing_ancestors(cand)?;
+            if !is_local_absolute(&r) {
+                return Err(format!("Path escapes workspace root: {rel_or_abs}"));
+            }
+            r
+        }
     };
-    if !is_local_absolute(&resolved) {
-        return Err(format!("Path escapes workspace root: {rel_or_abs}"));
+    if is_sensitive_path(&resolved) {
+        return Err(format!("Access to sensitive file is blocked: {rel_or_abs}"));
     }
     Ok(resolved)
 }
@@ -776,7 +921,38 @@ pub fn display_target(path: &Path, root: &Path) -> String {
     }
 }
 
-/// Lexically normalize a path (for targets that may not exist yet) and guarantee it stays within `root`.
+/// Resolve symlinks/junctions along all existing ancestor components so non-existent
+/// children beneath a link cannot escape the workspace root.
+fn resolve_with_existing_ancestors(path: &Path) -> Result<PathBuf, String> {
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => cur.push(p.as_os_str()),
+            Component::RootDir => cur.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if let Some(canon) = canonical_clean(&cur) {
+                    cur = canon;
+                }
+                cur.pop();
+            }
+            Component::Normal(seg) => {
+                cur.push(seg);
+                if let Some(canon) = canonical_clean(&cur) {
+                    cur = canon;
+                } else if let Ok(meta) = fs::symlink_metadata(&cur)
+                    && meta.file_type().is_symlink()
+                {
+                    return Err(format!("Cannot resolve symlink target: {}", path.display()));
+                }
+            }
+        }
+    }
+    Ok(cur)
+}
+
+/// Resolve a path (including existing symlink/junction parents for targets that may not exist yet)
+/// and guarantee it stays within `root`.
 pub fn normalize_target(rel_or_abs: &str, root: &Path) -> Result<PathBuf, String> {
     let raw = if rel_or_abs.is_empty() {
         PathBuf::from(".")
@@ -785,11 +961,7 @@ pub fn normalize_target(rel_or_abs: &str, root: &Path) -> Result<PathBuf, String
     };
     let joined = if raw.is_absolute() { raw } else { root.join(raw) };
 
-    let resolved = if joined.exists() {
-        canonical_clean(&joined).ok_or_else(|| format!("cannot resolve path: {rel_or_abs}"))?
-    } else {
-        lexical_normalize(&joined)
-    };
+    let resolved = resolve_with_existing_ancestors(&joined)?;
 
     let root_norm = canonical_clean(root).unwrap_or_else(|| lexical_normalize(root));
     if !path_starts_with_ci(&resolved, &root_norm) {

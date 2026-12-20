@@ -324,6 +324,7 @@ name = "snapgent-bridge"
 version = "4.0.0"
 dependencies = [
  "futures-util",
+ "getrandom",
  "serde",
  "serde_json",
  "tokio",

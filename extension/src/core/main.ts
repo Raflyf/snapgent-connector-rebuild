@@ -184,6 +184,34 @@
     try { chrome.storage.local.set({ [REMOTE_COMMANDS_KEY]: value }); } catch {}
     return value;
   }
+
+  // Opt-in: share global ~/.gemini/config/AGENTS.md and skills index with external AI sites.
+  const SHARE_GLOBAL_CONTEXT_KEY = "zsShareGlobalContext";
+  let shareGlobalContext = false;
+  try {
+    chrome.storage.local.get(SHARE_GLOBAL_CONTEXT_KEY, (result) => {
+      if (result && result[SHARE_GLOBAL_CONTEXT_KEY] === true) shareGlobalContext = true;
+    });
+  } catch {}
+  function setShareGlobalContext(on: boolean) {
+    shareGlobalContext = on === true;
+    try { chrome.storage.local.set({ [SHARE_GLOBAL_CONTEXT_KEY]: shareGlobalContext }); } catch {}
+    return shareGlobalContext;
+  }
+
+  // Default ON: ask the user before running shell/delete/commit commands.
+  const CONFIRM_COMMANDS_KEY = "zsConfirmShellCommands";
+  let confirmCommands = true;
+  try {
+    chrome.storage.local.get(CONFIRM_COMMANDS_KEY, (result) => {
+      if (result && result[CONFIRM_COMMANDS_KEY] === false) confirmCommands = false;
+    });
+  } catch {}
+  function setConfirmCommands(on: boolean) {
+    confirmCommands = on === true;
+    try { chrome.storage.local.set({ [CONFIRM_COMMANDS_KEY]: confirmCommands }); } catch {}
+    return confirmCommands;
+  }
   let selectedTargetId = DEFAULT_TARGET_ID;
   try {
     chrome.storage.local.get(TARGET_STORAGE_KEY, (result) => {
@@ -1570,6 +1598,24 @@
     if ((bareName === "user_keyboard_input" || bareName === "user_mouse_input") && !args.datamodel_type)
       args.datamodel_type = "Client";
     const timeout = name === "execute_luau" ? 20000 : 120000;
+    const needsConfirm =
+      confirmCommands &&
+      (bareName === "run_command" || bareName === "delete_file" || bareName === "git_commit");
+    if (needsConfirm && typeof window.confirm === "function") {
+      const preview =
+        bareName === "run_command"
+          ? `${args.command || ""} ${Array.isArray(args.args) ? args.args.join(" ") : ""}`.trim()
+          : bareName === "delete_file"
+            ? String(args.path || "")
+            : String(args.message || "");
+      const ok = window.confirm(
+        `snapgentV4 wants to execute '${name}':\n\n${preview.slice(0, 400)}\n\nAllow this action?`
+      );
+      if (!ok) {
+        ui.banner("warn", "Action declined", `Cancelled '${bareName}'.`);
+        return `ERROR: User declined execution of '${name}'. Do not retry unless the user asks.`;
+      }
+    }
     // Hard watchdog: even if the background worker never answers, the loop
     // gets a definitive result and continues.
     const hardCap = new Promise<BridgeReply>((res) =>
@@ -2608,11 +2654,11 @@
 
       const [infoRes, globalAgentsRes, wsAgentsRes, wsClaudeRes, globalSkillDirRes, pluginSkillFilesRes] = await Promise.all([
         infoTool ? callVs(infoTool, {}) : Promise.resolve(null),
-        callVs(readTool, { path: "~/.gemini/config/AGENTS.md" }),
+        shareGlobalContext ? callVs(readTool, { path: "~/.gemini/config/AGENTS.md" }) : Promise.resolve(null),
         callVs(readTool, { path: "AGENTS.md" }),
         callVs(readTool, { path: "CLAUDE.md" }),
-        listTool ? callVs(listTool, { path: "~/.gemini/config/skills" }) : Promise.resolve(null),
-        findTool ? callVs(findTool, { path: "~/.gemini/config/plugins", pattern: "**/SKILL.md" }) : Promise.resolve(null),
+        shareGlobalContext && listTool ? callVs(listTool, { path: "~/.gemini/config/skills" }) : Promise.resolve(null),
+        shareGlobalContext && findTool ? callVs(findTool, { path: "~/.gemini/config/plugins", pattern: "**/SKILL.md" }) : Promise.resolve(null),
       ]);
 
       if (infoRes && infoRes.ok && infoRes.text) {
@@ -3139,6 +3185,10 @@
     setBackgroundSessions,
     getRemoteCommands: () => remoteCommands,
     setRemoteCommands,
+    getShareGlobalContext: () => shareGlobalContext,
+    setShareGlobalContext,
+    getConfirmCommands: () => confirmCommands,
+    setConfirmCommands,
     getRemoteAdopter: () => remoteAdopter,
     turnKey, isSkillEnabled, setSkillEnabled, antislopNames, setAntislopEnabled,
     getAllSkills: () => allSkills,

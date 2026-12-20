@@ -48,7 +48,7 @@ if errorlevel 1 (
 )
 
 set "OLDPID="
-for /f "tokens=5" %%a in ('netstat -aon ^| findstr :17613 ^| findstr LISTENING 2^>nul') do (
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr /C:":17613 " ^| findstr LISTENING 2^>nul') do (
     set "OLDPID=%%a"
 )
 if defined OLDPID (

@@ -95,12 +95,22 @@ function makeSvgIcon(id: string): SVGSVGElement {
   return svg;
 }
 
-function renderEmpty(container: HTMLElement, connected: boolean): void {
+function renderEmpty(container: HTMLElement, connected: boolean, authRequired = false, hasToken = true): void {
   container.textContent = "";
   const note = document.createElement("div");
   note.className = "empty-note";
   if (connected) {
     note.textContent = "No MCP servers configured in config.json.";
+  } else if (authRequired && !hasToken) {
+    note.append("Paste ");
+    const code = document.createElement("code");
+    code.textContent = "auth_token";
+    note.append(code, " from config.json below to connect.");
+  } else if (authRequired && hasToken) {
+    note.append("Auth rejected or bridge offline — check ");
+    const code = document.createElement("code");
+    code.textContent = "auth_token";
+    note.append(code, " in config.json.");
   } else {
     note.append("Local bridge offline — run ");
     const code = document.createElement("code");
@@ -109,6 +119,8 @@ function renderEmpty(container: HTMLElement, connected: boolean): void {
   }
   container.appendChild(note);
 }
+
+let authEditorForced = false;
 
 function render(s: BridgeStatusPayload): void {
   const pill = byId<HTMLDivElement>("pill");
@@ -129,7 +141,15 @@ function render(s: BridgeStatusPayload): void {
   const allUp = list.length > 0 && up === list.length;
   const ok = mcpOk && !studioOff;
 
-  const tone = !s.connected ? "bad" : ok && allUp ? "ok" : ok ? "ok" : "warn";
+  const tone = !s.connected
+    ? s.authRequired && !s.hasToken
+      ? "warn"
+      : "bad"
+    : ok && allUp
+      ? "ok"
+      : ok
+        ? "ok"
+        : "warn";
   pill.className = `pill ${tone}`;
   state.textContent = s.connected
     ? ok
@@ -137,7 +157,18 @@ function render(s: BridgeStatusPayload): void {
       : studioOff
         ? "No Studio"
         : "Waiting"
-    : "Offline";
+    : s.authRequired && !s.hasToken
+      ? "Token required"
+      : s.authRequired && s.hasToken
+        ? "Auth check"
+        : "Offline";
+
+  const authCard = byId<HTMLElement>("auth-card");
+  if (authCard) {
+    const showAuth = !s.connected && (!!s.authRequired || !s.hasToken || authEditorForced) || authEditorForced;
+    authCard.hidden = !showAuth;
+    authCard.classList.toggle("ok", !!s.connected);
+  }
 
   const extVer = chrome.runtime.getManifest().version;
   extVerEl.textContent = `v${extVer}`;
@@ -173,7 +204,7 @@ function render(s: BridgeStatusPayload): void {
   }
 
   if (!s.connected || sorted.length === 0) {
-    renderEmpty(servers, s.connected);
+    renderEmpty(servers, s.connected, !!s.authRequired, s.hasToken !== false);
     return;
   }
 
@@ -287,8 +318,34 @@ byId<HTMLButtonElement>("settings")?.addEventListener("click", () => {
   });
 });
 
+function saveAuthToken(): void {
+  const input = byId<HTMLInputElement>("auth-input");
+  const btn = byId<HTMLButtonElement>("auth-save");
+  if (!input || !btn) return;
+  const token = input.value.trim();
+  btn.textContent = "Saving…";
+  chrome.runtime.sendMessage({ type: "set_auth_token", token }, () => {
+    input.value = "";
+    authEditorForced = false;
+    btn.textContent = "Save";
+    setTimeout(refresh, 300);
+  });
+}
+
+byId<HTMLButtonElement>("auth-save")?.addEventListener("click", saveAuthToken);
+byId<HTMLInputElement>("auth-input")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") saveAuthToken();
+});
+byId<HTMLButtonElement>("auth-toggle")?.addEventListener("click", () => {
+  authEditorForced = !authEditorForced;
+  refresh();
+});
+
 byId<HTMLButtonElement>("liveview")?.addEventListener("click", () => {
-  chrome.tabs.create({ url: LIVE_VIEW_URL });
+  chrome.runtime.sendMessage({ type: "get_auth_token" }, (res?: { token?: string }) => {
+    const tok = res && res.token ? `#token=${encodeURIComponent(res.token)}` : "";
+    chrome.tabs.create({ url: `${LIVE_VIEW_URL}${tok}` });
+  });
 });
 
 chrome.runtime.onMessage.addListener((msg: { type?: string } & BridgeStatusPayload) => {

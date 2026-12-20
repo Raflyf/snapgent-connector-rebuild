@@ -23,6 +23,7 @@
   window.__zsQwenNet = true;
 
   const NODE_ID = "zs-qwen-net";
+  const MAX_SSE_CHARS = 512 * 1024;
   const node = () => {
     let n = document.getElementById(NODE_ID);
     if (!n) {
@@ -49,7 +50,9 @@
     if (created && created.response_id) { acc.rid = created.response_id; acc.text = ""; acc.done = false; }
     const d = o.choices && o.choices[0] && o.choices[0].delta;
     if (d) {
-      if (d.phase === "answer" && typeof d.content === "string") acc.text += d.content;
+      if (d.phase === "answer" && typeof d.content === "string" && acc.text.length < MAX_SSE_CHARS) {
+        acc.text += d.content.slice(0, MAX_SSE_CHARS - acc.text.length);
+      }
       // Do NOT treat delta.status==="finished" as the turn's end. Qwen (fe 0.2.73)
       // now emits `status:"finished"` ~12s BEFORE the SSE stream actually closes,
       // and the rest of the answer (including a command's closing marker, e.g.
@@ -72,6 +75,7 @@
         const { done, value } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
+        if (buf.length > MAX_SSE_CHARS) buf = buf.slice(buf.length - MAX_SSE_CHARS);
         let idx;
         while ((idx = buf.indexOf("\n")) >= 0) {
           foldLine(buf.slice(0, idx), acc);

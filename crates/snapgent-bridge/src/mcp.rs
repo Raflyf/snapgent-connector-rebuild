@@ -13,6 +13,50 @@ use tokio::sync::{Mutex, oneshot};
 use crate::hub::BRIDGE_VERSION;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+const MAX_MCP_STDOUT_LINE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MCP_STDERR_LINE_BYTES: usize = 16 * 1024;
+
+async fn read_line_capped<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<(String, bool)>> {
+    let mut buf = Vec::new();
+    let mut truncated = false;
+    loop {
+        let avail = reader.fill_buf().await?;
+        if avail.is_empty() {
+            if buf.is_empty() && !truncated {
+                return Ok(None);
+            }
+            return Ok(Some((String::from_utf8_lossy(&buf).into_owned(), truncated)));
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let end = pos + 1;
+            if !truncated {
+                let remain = max_bytes.saturating_sub(buf.len());
+                if end <= remain {
+                    buf.extend_from_slice(&avail[..end]);
+                } else {
+                    buf.extend_from_slice(&avail[..remain]);
+                    truncated = true;
+                }
+            }
+            reader.consume(end);
+            return Ok(Some((String::from_utf8_lossy(&buf).into_owned(), truncated)));
+        }
+        let len = avail.len();
+        if !truncated {
+            let remain = max_bytes.saturating_sub(buf.len());
+            if len <= remain {
+                buf.extend_from_slice(avail);
+            } else {
+                buf.extend_from_slice(&avail[..remain]);
+                truncated = true;
+            }
+        }
+        reader.consume(len);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
@@ -147,12 +191,14 @@ impl McpServer {
         let log_out = Arc::clone(&self.logger);
         let reader_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
             loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
+                match read_line_capped(&mut reader, MAX_MCP_STDOUT_LINE_BYTES).await {
+                    Ok(None) | Err(_) => break,
+                    Ok(Some((_, true))) => {
+                        (log_out)(&format!("[{sid_out}] dropped oversized MCP stdout frame"));
+                        continue;
+                    }
+                    Ok(Some((line, false))) => {
                         let trimmed = line.trim();
                         if trimmed.is_empty() {
                             continue;
@@ -191,16 +237,15 @@ impl McpServer {
         let log_err = Arc::clone(&self.logger);
         let stderr_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
-            let mut line = String::new();
             loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
+                match read_line_capped(&mut reader, MAX_MCP_STDERR_LINE_BYTES).await {
+                    Ok(None) | Err(_) => break,
+                    Ok(Some((line, _))) => {
                         let trimmed = line.trim_end();
                         if !trimmed.is_empty() {
                             let short: String = trimmed.chars().take(400).collect();
-                            (log_err)(&format!("[{sid_err}] stderr: {short}"));
+                            let redacted = crate::redact_secrets(&short);
+                            (log_err)(&format!("[{sid_err}] stderr: {redacted}"));
                         }
                     }
                 }

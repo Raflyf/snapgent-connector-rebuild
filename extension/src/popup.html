@@ -518,6 +518,72 @@
     }
 
     /* Footer */
+    .auth-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+    }
+    .auth-card.ok {
+      border-color: var(--border);
+      background: var(--surface-2);
+    }
+    .auth-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-2);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .auth-row {
+      display: flex;
+      gap: 6px;
+    }
+    .auth-input {
+      flex: 1;
+      min-width: 0;
+      height: 29px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--inset);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .auth-input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .auth-save {
+      height: 29px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--accent-solid);
+      color: var(--accent-text);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .auth-save:hover { filter: brightness(1.08); }
+    .auth-toggle {
+      background: none;
+      border: 0;
+      padding: 0;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    .auth-toggle:hover { color: var(--text); }
+
     .foot {
       display: flex;
       align-items: center;
@@ -579,6 +645,16 @@
       </div>
     </section>
 
+    <section id="auth-card" class="auth-card" hidden>
+      <div class="auth-label">
+        <span id="auth-title">Bridge auth token (from config.json)</span>
+      </div>
+      <div class="auth-row">
+        <input id="auth-input" class="auth-input" type="password" autocomplete="off" placeholder="Paste auth_token…" aria-label="Bridge auth token" />
+        <button id="auth-save" class="auth-save" type="button">Save</button>
+      </div>
+    </section>
+
     <div class="actions">
       <div class="btn-split">
         <button id="settings" class="btn-primary" type="button">
@@ -619,7 +695,7 @@
     </div>
 
     <footer class="foot">
-      <span>ws://127.0.0.1:17613</span>
+      <span>ws://127.0.0.1:17613 · <button id="auth-toggle" class="auth-toggle" type="button">token</button></span>
       <span id="bridge-ver">bridge offline</span>
     </footer>
   </div>

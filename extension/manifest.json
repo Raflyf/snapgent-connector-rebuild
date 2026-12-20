@@ -40,8 +40,10 @@
     "https://openrouter.ai/*",
     "https://aistudio.google.com/*",
     "https://t3.chat/*",
-    "http://127.0.0.1/*",
-    "http://localhost/*"
+    "http://127.0.0.1:17613/*",
+    "http://localhost:17613/*",
+    "http://127.0.0.1:17614/*",
+    "http://localhost:17614/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; connect-src 'self' ws://127.0.0.1:17613 http://127.0.0.1:17613 ws://localhost:17613 http://localhost:17613;"

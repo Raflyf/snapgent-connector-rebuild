@@ -99,6 +99,26 @@ if (-not $configuration) {
     Set-ConfigProperty -Object $configuration -Name "mcpServers" -Value ([pscustomobject]@{})
 }
 
+# Ensure CSPRNG bridge auth_token exists (preserved across runs) and config mutation defaults to false
+$existingToken = if ($configuration.PSObject.Properties["auth_token"]) { [string]$configuration.auth_token } else { "" }
+if (-not $existingToken -or -not $existingToken.Trim()) {
+    $tokenBytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($tokenBytes)
+    } finally {
+        $rng.Dispose()
+    }
+    $newToken = ($tokenBytes | ForEach-Object { $_.ToString("x2") }) -join ""
+    Set-ConfigProperty -Object $configuration -Name "auth_token" -Value $newToken
+    Write-Host "Generated CSPRNG auth_token in config.json (paste into the snapgent popup on first run)."
+} else {
+    Write-Host "Existing bridge auth_token preserved in config.json."
+}
+if (-not $configuration.PSObject.Properties["allow_config_mutation"]) {
+    Set-ConfigProperty -Object $configuration -Name "allow_config_mutation" -Value $false
+}
+
 # Remove stale auto-detected entries whose binary no longer exists on this machine
 foreach ($managedKey in @("claude", "codex", "roblox", "figcraft", "rea", "word", "agx")) {
     $prop = $configuration.mcpServers.PSObject.Properties[$managedKey]

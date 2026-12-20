@@ -8,11 +8,11 @@ Native Rust and TypeScript rebuild of [herdodp/snapgent-connector](https://githu
 ## Architecture
 
 - **`crates/snapgent-bridge` -> `bridge.exe`**
-  - Native Tokio WebSocket server (`ws://127.0.0.1:17613` and `ws://[::1]:17613`) with strict `Origin` validation (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`).
-  - Lightweight HTTP/1.1 live monitor and SSE stream (`http://127.0.0.1:17614/` with `/`, `/status`, and `/events`).
-  - Concurrent stdio MCP server multiplexer (up to 32 concurrent requests), per-connection replay/duplicate-call guard, server isolation, and auto-restart monitor. `setup-config.ps1` auto-registers optional local MCP servers when detected (`figcraft`, `rea`, `word`, and headless Gemini Web relay `agx` via `agx mcp-serve` — when using `agx` alongside `vscode`, avoid sending concurrent prompts from both `agx` and a `gemini.google.com` snapgentV4 tab to the same `c_...` conversation ID).
+  - Native Tokio WebSocket server (`ws://127.0.0.1:17613` and `ws://[::1]:17613`) with strict `Host` validation, `Origin` validation, and constant-time CSPRNG bearer `auth_token` authentication (auto-generated in `config.json` and pasted once into the extension popup).
+  - Lightweight HTTP/1.1 live monitor and SSE stream (`http://127.0.0.1:17614/` with `/`, `/status`, and `/events`) enforcing `Host`, `Origin`/CORS allowlisting, and token authentication on `/status` and `/events`.
+  - Concurrent stdio MCP server multiplexer (up to 32 concurrent requests, 16 WS clients, 16 MiB frame limit, bounded queues), per-connection replay/duplicate-call guard, server isolation, redacted/rotated logging (`logs/bridge_debug.log`), and auto-restart monitor. Config mutations (`add_server` / `remove_server`) are disabled by default unless `"allow_config_mutation": true` is set in `config.json`. `setup-config.ps1` auto-registers optional local MCP servers when detected (`figcraft`, `rea`, `word`, and headless Gemini Web relay `agx` via `agx mcp-serve` — when using `agx` alongside `vscode`, avoid sending concurrent prompts from both `agx` and a `gemini.google.com` snapgentV4 tab to the same `c_...` conversation ID).
 - **`crates/snapgent-vscode-mcp` -> `vscode_mcp.exe`**
-  - Native Rust stdio MCP server implementing 28 workspace tools (file operations, atomic `apply_patch`, search, symbol outline, Git, safe project scripts, and commands). Set `ZS_ALLOW_DISK_READS=1` (enabled by `setup-config.ps1` unless `ZS_ALLOW_DISK_READS=0` is set) to allow read-only tools (`read_file`, `list_dir`, `find_files`, `search_files`, etc.) to inspect absolute local drive paths (`C:/...`, `D:/...`, `~/...`) outside the active workspace while keeping writes/edits/deletes confined to the workspace root.
+  - Native Rust stdio MCP server implementing 28 workspace tools (file operations, atomic `apply_patch`, search, symbol outline, Git, safe project scripts, and commands). Set `ZS_ALLOW_DISK_READS=1` (enabled by `setup-config.ps1` unless `ZS_ALLOW_DISK_READS=0` is set) to allow read-only tools (`read_file`, `list_dir`, `find_files`, `search_files`, etc.) to inspect absolute local drive paths (`C:/...`, `D:/...`, `~/...`) outside the active workspace while keeping writes/edits/deletes confined to the workspace root. Even with `ZS_ALLOW_DISK_READS=1`, a fail-closed sensitive-file denylist blocks secret files (`.env` / `.env.*` except `.env.example`/`.env.sample`/`.env.template`/`.env.dist`, `.ssh/`, `.aws/`, `.gnupg/`, `.kube/`, `id_rsa*`, `id_ed25519*`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, browser cookie/login DBs, and Snapgent's own `config.json` / `bridge.token`), VCS metadata (`.git/`, `.hg/`, `.svn/`) is protected across all mutating tools, destructive shell commands are blocked, and tool outputs/logs redact common API keys, bearer tokens, and PEM private keys.
   - Native Win32 process detection (`CreateToolhelp32Snapshot`, zero `tasklist.exe` subprocess spawning) supporting **VS Code**, **VS Code Insiders**, **VSCodium**, **Antigravity IDE**, **Cursor**, **Windsurf**, **Trae**, **Kiro**, **Positron**, and **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, PhpStorm, CLion, GoLand, RustRover, Rider, DataGrip, RubyMine, Android Studio), plus `ZS_WORKSPACE` / `VSCODE_WORKSPACE` overrides for headless use or other editors such as Zed.
 - **`extension/` -> `extension/dist/`**
   - Manifest V3 browser extension (Chromium and Firefox 128+) written in TypeScript and bundled with `esbuild`.
@@ -72,9 +72,15 @@ You can also customize `config.json` manually:
 | `ZS_BRIDGE_PORT` | `17613` | WebSocket bridge port on `127.0.0.1` / `::1` |
 | `ZS_BRIDGE_STREAM_PORT` | `17614` | HTTP live monitor and SSE stream port (`ZS_BRIDGE_PORT + 1`) |
 | `ZS_BRIDGE_ROOT` | Executable dir | Override directory containing `config.json` and `logs/` |
+| `ZS_BRIDGE_TOKEN` | `config.json` `auth_token` | Override CSPRNG bearer token required by WebSocket and HTTP `/status` / `/events` |
+| `ZS_BRIDGE_ALLOWED_EXTENSION_IDS` | Empty | Comma-separated extension ID allowlist (when set, restricts extension origins to exact IDs) |
+| `ZS_ALLOW_REMOTE_CONFIG` | `0` | Set to `1` (or `"allow_config_mutation": true` in `config.json`) to allow `add_server` / `remove_server` over WebSocket |
 | `ZS_BRIDGE_EXTRA_ORIGINS` | Empty | Comma-separated additional allowed WebSocket `Origin` values |
+| `ZS_ALLOW_DISK_READS` | `1` (via `setup-config.ps1`) | Allow read-only tools to read normal cross-drive local files; sensitive secret files remain blocked fail-closed |
 | `ZS_WORKSPACE` / `VSCODE_WORKSPACE` | Auto-detected | Explicitly set the workspace directory for `vscode_mcp.exe` |
 | `ZS_AUTO_HARNESSES` | `0` | Set to `1` to register installed `claude` / `codex` CLI MCP servers even when not currently running |
+
+In the extension overlay settings (**Security & Privacy**), confirmation prompts for `run_command`, `delete_file`, and `git_commit` default to **ON**, and sharing global `~/.gemini/config/AGENTS.md` and skill indexes with external AI websites defaults to **OFF** (opt-in).
 
 ## Workspace MCP Tools (28)
 

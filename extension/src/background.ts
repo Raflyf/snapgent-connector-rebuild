@@ -106,6 +106,27 @@ const FAST_TYPES = new Set([
 // attempt for 4.3 s would tax every ordinary cold start to cover a case the
 // second attempt already handles.
 const CONNECT_WAIT_MS = 2500;
+const TOKEN_STORAGE_KEY = "zsBridgeToken";
+
+let bridgeToken = "";
+let tokenLoaded = false;
+let authRequired = false;
+let failedHandshakes = 0;
+let wsOpenedOnce = false;
+
+const tokenReady = new Promise<void>((resolve) => {
+  try {
+    chrome.storage.local.get(TOKEN_STORAGE_KEY, (res) => {
+      const saved = res && res[TOKEN_STORAGE_KEY];
+      if (typeof saved === "string") bridgeToken = saved.trim();
+      tokenLoaded = true;
+      resolve();
+    });
+  } catch {
+    tokenLoaded = true;
+    resolve();
+  }
+});
 
 let ws = null;
 let connected = false;
@@ -142,15 +163,27 @@ function log(...a) {
 
 // ── WebSocket lifecycle ─────────────────────────────────────────────────
 function connect() {
+  if (!tokenLoaded) {
+    tokenReady.then(() => connect());
+    return;
+  }
+  if (!bridgeToken) {
+    authRequired = true;
+    connected = false;
+    broadcastStatus();
+    return;
+  }
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
   clearTimeout(reconnectTimer);
-  const targetUrl = URLS[currentUrlIndex % URLS.length];
+  const baseUrl = URLS[currentUrlIndex % URLS.length];
+  const targetUrl = `${baseUrl}?token=${encodeURIComponent(bridgeToken)}`;
+  wsOpenedOnce = false;
   try {
     ws = new WebSocket(targetUrl);
   } catch (e) {
-    log("WebSocket ctor failed for " + targetUrl, e);
+    log("WebSocket ctor failed for " + baseUrl, e);
     currentUrlIndex++;
     scheduleReconnect();
     return;
@@ -158,9 +191,12 @@ function connect() {
 
   ws.onopen = () => {
     connected = true;
+    wsOpenedOnce = true;
+    authRequired = false;
+    failedHandshakes = 0;
     reconnectDelay = RECONNECT_MIN;
     lastMessageAt = Date.now();
-    log("connected to bridge at " + targetUrl);
+    log("connected to bridge at " + baseUrl);
     startHeartbeat();
     broadcastStatus();
   };
@@ -184,15 +220,19 @@ function connect() {
     studioProc = null;
     serversCache = [];
     bridgeVersion = null;
+    if (!wsOpenedOnce && bridgeToken) {
+      failedHandshakes++;
+      if (failedHandshakes >= 3) authRequired = true;
+    }
     stopHeartbeat();
-    failAllPending("bridge connection closed");
+    failAllPending(authRequired ? "bridge auth failed or unreachable" : "bridge connection closed");
     broadcastStatus();
     currentUrlIndex++;
     scheduleReconnect();
   };
 
   ws.onerror = (e) => {
-    log("WebSocket error on " + targetUrl, e);
+    log("WebSocket error on " + baseUrl, e);
     try { ws.close(); } catch {}
   };
 }
@@ -276,11 +316,16 @@ function waitForConnection(timeout = 8000): Promise<boolean> {
 
 // ── request/response over the socket ────────────────────────────────────
 async function send(obj: Record<string, any>, timeout: number = REQUEST_TIMEOUT_DEFAULT): Promise<BridgeReply> {
-  // The MV3 service worker can be suspended; the first message after a wake-up
-  // arrives before the socket has re-opened. Wait for it instead of failing -
-  // otherwise Kimi wrongly hears "bridge offline". Probe types fail fast so the
-  // loop learns "offline" quickly instead of staring at a spinner; a real tool
-  // run still waits the longer budget.
+  if (!tokenLoaded) await tokenReady;
+  if (!bridgeToken) {
+    authRequired = true;
+    return {
+      ok: false,
+      kind: "auth_error",
+      sent: false,
+      error: "Bridge auth token required. Paste auth_token from config.json into the snapgent popup.",
+    };
+  }
   const fast = FAST_TYPES.has(obj && obj.type);
   if (!connected || !ws || ws.readyState !== WebSocket.OPEN) {
     await waitForConnection(fast ? CONNECT_WAIT_MS : 8000);
@@ -432,7 +477,19 @@ function failAllPending(reason) {
 
 // ── status push to any open DeepSeek tab + popup ─────────────────────────
 function statusObj() {
-  return { type: "zs-status", connected, mcpAlive, bridgeVersion, studio: studioConnected, studioApp, studioProc, tools: toolsCache.length, servers: serversCache };
+  return {
+    type: "zs-status",
+    connected,
+    mcpAlive,
+    bridgeVersion,
+    studio: studioConnected,
+    studioApp,
+    studioProc,
+    tools: toolsCache.length,
+    servers: serversCache,
+    hasToken: !!bridgeToken,
+    authRequired,
+  };
 }
 
 function broadcastStatus() {
@@ -454,14 +511,42 @@ function broadcastStatus() {
 }
 
 // ── messages from content.js / popup.js ─────────────────────────────────
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const fromContentScript = !!(sender && sender.tab);
   if (msg && msg.type === "status") {
-    if (!connected) connect(); // self-heal after a worker wake-up
+    if (!connected && bridgeToken) connect(); // self-heal after a worker wake-up
     sendResponse(statusObj());
     return false; // synchronous response
   }
   (async () => {
     switch (msg && msg.type) {
+      case "get_auth_token":
+        if (fromContentScript) {
+          sendResponse({ ok: false, error: "Forbidden from content script." });
+          return;
+        }
+        if (!tokenLoaded) await tokenReady;
+        sendResponse({ ok: true, token: bridgeToken });
+        break;
+      case "set_auth_token":
+        if (fromContentScript) {
+          sendResponse({ ok: false, error: "Forbidden from content script." });
+          return;
+        }
+        bridgeToken = typeof msg.token === "string" ? msg.token.trim() : "";
+        authRequired = !bridgeToken;
+        failedHandshakes = 0;
+        try { chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: bridgeToken }); } catch {}
+        if (ws) {
+          try { ws.close(); } catch {}
+          ws = null;
+        }
+        connected = false;
+        reconnectDelay = RECONNECT_MIN;
+        if (bridgeToken) connect();
+        broadcastStatus();
+        sendResponse({ ok: true, hasToken: !!bridgeToken });
+        break;
       // Liveness probe for the content script. Without this case a
       // bg({type:"ping"}) falls through to `default:` and answers
       // {ok:false, error:"unknown message"} - which any caller reads as "the
@@ -508,6 +593,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         break;
       }
       case "add_server": {
+        if (fromContentScript) {
+          sendResponse({ ok: false, error: "Config mutation from content scripts is disabled." });
+          break;
+        }
         const r = await send({
           type: "add_server", server_id: msg.server_id,
           command: msg.command, args: msg.args, env: msg.env,
@@ -516,6 +605,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         break;
       }
       case "remove_server": {
+        if (fromContentScript) {
+          sendResponse({ ok: false, error: "Config mutation from content scripts is disabled." });
+          break;
+        }
         const r = await send({ type: "remove_server", server_id: msg.server_id }, 15000);
         sendResponse(r);
         break;

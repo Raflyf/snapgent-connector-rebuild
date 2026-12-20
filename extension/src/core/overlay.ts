@@ -13,6 +13,7 @@ var ZSOverlay: Record<string, any> = (() => {
       isMcpEnabled, setMcpEnabled, activeTools, ensureTools, bareToolName,
       startSession, stopLoop, scrollSuppressed, zsSessSectionHtml, zsSessSetOn,
       getBackgroundSessions, setBackgroundSessions, getRemoteCommands, setRemoteCommands,
+      getShareGlobalContext, setShareGlobalContext, getConfirmCommands, setConfirmCommands,
       getRemoteAdopter, turnKey, isSkillEnabled, setSkillEnabled, antislopNames,
       setAntislopEnabled, getAllSkills, loadWorkspaceSkills, getGlobalSkills,
       saveGlobalSkill, removeGlobalSkill, validateSkillText, importSkillText,
@@ -449,6 +450,8 @@ var ZSOverlay: Record<string, any> = (() => {
       const selectedTargetId = getSelectedTargetId();
       const backgroundSessions = getBackgroundSessions();
       const remoteCommands = getRemoteCommands();
+      const shareGlobalContext = getShareGlobalContext ? getShareGlobalContext() : false;
+      const confirmCommands = getConfirmCommands ? getConfirmCommands() : true;
       const remoteAdopter = getRemoteAdopter();
       const old = document.getElementById("zs-mcp-pop");
       if (old) old.remove();
@@ -469,7 +472,10 @@ var ZSOverlay: Record<string, any> = (() => {
           `<div class="zs-mcp-pop-list">${rows}</div>` +
           `<div class="zs-mcp-pop-head" style="border-top:1px solid rgba(128,128,128,.25);margin-top:4px"><span>Sessions</span></div>` +
           `<label class="zs-mcp-row" title="Let a hidden tab keep its session running instead of parking it"><span class="zs-mcp-row-info"><span class="zs-mcp-row-name">Background sessions</span><span class="zs-mcp-row-meta">Keep working while this tab is in the background</span></span><input type="checkbox" id="zs-bg-sessions" ${backgroundSessions ? "checked" : ""}></label>` +
-          `<label class="zs-mcp-row" title="Run a command that arrives in a reply written somewhere else, e.g. from the ChatGPT mobile app"><span class="zs-mcp-row-info"><span class="zs-mcp-row-name">Remote commands</span><span class="zs-mcp-row-meta">Run commands from replies written on another device</span></span><input type="checkbox" id="zs-remote-commands" ${remoteCommands ? "checked" : ""}></label>` +
+          `<label class="zs-mcp-row" title="Run a command that arrives in a reply written somewhere else, e.g. from the ChatGPT mobile app"><span class="zs-mcp-row-info"><span class="zs-mcp-row-name">Remote commands</span><span class="zs-mcp-row-meta">Run commands from replies written on another device (requires confirmation for shell/delete)</span></span><input type="checkbox" id="zs-remote-commands" ${remoteCommands ? "checked" : ""}></label>` +
+          `<div class="zs-mcp-pop-head" style="border-top:1px solid rgba(128,128,128,.25);margin-top:4px"><span>Security &amp; Privacy</span></div>` +
+          `<label class="zs-mcp-row" title="Ask before executing run_command, delete_file, or git_commit"><span class="zs-mcp-row-info"><span class="zs-mcp-row-name">Confirm shell &amp; delete</span><span class="zs-mcp-row-meta">Prompt before run_command, delete_file, git_commit</span></span><input type="checkbox" id="zs-confirm-commands" ${confirmCommands ? "checked" : ""}></label>` +
+          `<label class="zs-mcp-row" title="Off by default: share ~/.gemini/config/AGENTS.md and skills index with external AI chats"><span class="zs-mcp-row-info"><span class="zs-mcp-row-name">Share global ~/.gemini config</span><span class="zs-mcp-row-meta">Send global AGENTS.md &amp; skill index to AI site</span></span><input type="checkbox" id="zs-share-global" ${shareGlobalContext ? "checked" : ""}></label>` +
           
         `</div>`;
       document.documentElement.appendChild(pop);
@@ -505,6 +511,10 @@ var ZSOverlay: Record<string, any> = (() => {
           remoteAdopter.setBaseline(item ? turnKey(item) : null);
         }
       });
+      const confirmBox = pop.querySelector("#zs-confirm-commands");
+      if (confirmBox && setConfirmCommands) confirmBox.addEventListener("change", () => setConfirmCommands(confirmBox.checked));
+      const shareBox = pop.querySelector("#zs-share-global");
+      if (shareBox && setShareGlobalContext) shareBox.addEventListener("change", () => setShareGlobalContext(shareBox.checked));
       pop.querySelectorAll(".zs-mcp-check").forEach((box) =>
         box.addEventListener("change", () => {
           setMcpEnabled(box.dataset.id, box.checked);
@@ -937,7 +947,9 @@ var ZSOverlay: Record<string, any> = (() => {
       if (!A.started && !A.starting && P.modeWarning) {
         const modeWarn = P.modeWarning();
         if (modeWarn) {
-          toneClass = "warn"; warn = true; msg = modeWarn;
+          toneClass = "warn";
+          warn = true;
+          msg = String(modeWarn).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
           if (kind === "start" || kind === "start-degraded") disabled = true;
         }
       }

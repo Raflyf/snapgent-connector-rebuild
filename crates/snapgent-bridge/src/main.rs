@@ -21,10 +21,15 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::hub::{BRIDGE_VERSION, EventHub};
+use crate::hub::{BRIDGE_VERSION, EventHub, HttpConfig};
 use crate::mcp::{McpServer, ServerConfig};
 
 const MAX_CONCURRENT_REQUESTS: usize = 32;
+const MAX_WS_CLIENTS: usize = 16;
+const MAX_WS_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+const MAX_WS_FRAME_SIZE: usize = 16 * 1024 * 1024;
+const CLIENT_QUEUE_CAPACITY: usize = 256;
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const DUPLICATE_CALL_TTL_SECS: f64 = 300.0;
 const TURNLESS_REPLAY_TTL_SECS: f64 = 5.0;
 const EXTENSION_ORIGIN_SCHEMES: &[&str] = &[
@@ -146,9 +151,122 @@ fn preview_text(input: &str, max_chars: usize) -> String {
     out.trim_end().to_string()
 }
 
+fn is_token_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=')
+}
+
+fn is_word_boundary(bytes: &[u8], idx: usize) -> bool {
+    if idx == 0 {
+        return true;
+    }
+    let prev = bytes[idx - 1];
+    !(prev.is_ascii_alphanumeric() || prev == b'_')
+}
+
+/// Redact common API keys, bearer tokens, and PEM private key blocks without needing regex.
+pub fn redact_secrets(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        // PEM private key blocks
+        if bytes[i..].starts_with(b"-----BEGIN ") {
+            if let Some(hdr_end_rel) = input[i + 11..].find("-----") {
+                let hdr_end = 11 + hdr_end_rel + 5;
+                let header = &input[i..i + hdr_end];
+                if header.contains("PRIVATE KEY") {
+                    if let Some(end_rel) = input[i + hdr_end..].find("-----END ") {
+                        let after_end = i + hdr_end + end_rel;
+                        if let Some(close_rel) = input[after_end + 9..].find("-----") {
+                            let block_end = after_end + 9 + close_rel + 5;
+                            out.push_str("[REDACTED_PRIVATE_KEY]");
+                            i = block_end;
+                            continue;
+                        }
+                    }
+                    out.push_str("[REDACTED_PRIVATE_KEY]");
+                    break;
+                }
+            }
+        }
+
+        // Case-insensitive "Bearer <token>"
+        if is_word_boundary(bytes, i)
+            && i + 7 <= bytes.len()
+            && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ")
+        {
+            let mut j = i + 7;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            let tok_start = j;
+            while j < bytes.len() && is_token_char(bytes[j]) {
+                j += 1;
+            }
+            if j - tok_start >= 16 {
+                out.push_str(&input[i..tok_start]);
+                out.push_str("[REDACTED]");
+                i = j;
+                continue;
+            }
+        }
+
+        // Known secret prefixes
+        if is_word_boundary(bytes, i) {
+            let matched_prefix: Option<(&[u8], usize)> = [
+                (b"github_pat_".as_slice(), 20usize),
+                (b"sk-".as_slice(), 20),
+                (b"AIza".as_slice(), 25),
+                (b"AQ.".as_slice(), 20),
+                (b"ghp_".as_slice(), 20),
+                (b"m0-".as_slice(), 20),
+                (b"ibk_".as_slice(), 20),
+                (b"xoxb-".as_slice(), 20),
+                (b"xoxp-".as_slice(), 20),
+                (b"xoxa-".as_slice(), 20),
+                (b"xoxr-".as_slice(), 20),
+                (b"xoxs-".as_slice(), 20),
+                (b"AKIA".as_slice(), 20),
+            ]
+            .into_iter()
+            .find(|(p, _)| bytes[i..].starts_with(p));
+
+            if let Some((prefix, min_total)) = matched_prefix {
+                let mut j = i + prefix.len();
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric()
+                        || matches!(bytes[j], b'-' | b'_' | b'.'))
+                {
+                    j += 1;
+                }
+                if j - i >= min_total {
+                    out.push_str("[REDACTED_SECRET]");
+                    i = j;
+                    continue;
+                }
+            }
+        }
+
+        if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 fn make_logger(log_path: PathBuf) -> Arc<dyn Fn(&str) + Send + Sync> {
     if let Some(parent) = log_path.parent() {
         let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = fs::metadata(&log_path)
+        && meta.len() > MAX_LOG_BYTES
+    {
+        let backup = log_path.with_extension("log.1");
+        let _ = fs::rename(&log_path, backup);
     }
     let file_mutex = Mutex::new(
         OpenOptions::new()
@@ -159,15 +277,118 @@ fn make_logger(log_path: PathBuf) -> Arc<dyn Fn(&str) + Send + Sync> {
     );
     Arc::new(move |msg: &str| {
         let ts = format_timestamp();
-        let clean = strip_ansi(msg);
+        let clean = redact_secrets(&strip_ansi(msg));
         let line = format!("[{ts}] {clean}");
         println!("{line}");
         if let Ok(mut guard) = file_mutex.try_lock()
             && let Some(f) = guard.as_mut()
         {
             let _ = writeln!(f, "{line}");
+            if f.metadata().map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false) {
+                let backup = log_path.with_extension("log.1");
+                let _ = fs::rename(&log_path, backup);
+                if let Ok(new_f) = OpenOptions::new().create(true).append(true).open(&log_path) {
+                    *f = new_f;
+                }
+            }
         }
     })
+}
+
+pub fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let mut diff: u8 = if ab.len() == bb.len() { 0 } else { 1 };
+    let max_len = ab.len().max(bb.len());
+    for i in 0..max_len {
+        let x = ab.get(i).copied().unwrap_or(0);
+        let y = bb.get(i).copied().unwrap_or(0);
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub fn extract_token(query: &str, auth_hdr: Option<&str>, token_hdr: Option<&str>) -> Option<String> {
+    if let Some(raw) = token_hdr {
+        let t = raw.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    if let Some(raw) = auth_hdr {
+        let trimmed = raw.trim();
+        if trimmed.len() > 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+            let t = trimmed[7..].trim();
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+        }
+    }
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == "token"
+            && !v.is_empty()
+        {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
+    let Some(raw) = host else {
+        return false;
+    };
+    let h = raw.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
+    h == format!("127.0.0.1:{port}")
+        || h == format!("localhost:{port}")
+        || h == format!("[::1]:{port}")
+}
+
+fn generate_auth_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("CSPRNG failed: {e}"))?;
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
 fn extra_origins() -> Vec<String> {
@@ -179,19 +400,43 @@ fn extra_origins() -> Vec<String> {
         .collect()
 }
 
-pub fn origin_allowed(origin: Option<&str>, extras: &[String]) -> bool {
+fn env_allowed_extension_ids() -> Vec<String> {
+    env::var("ZS_BRIDGE_ALLOWED_EXTENSION_IDS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+pub fn origin_allowed(
+    origin: Option<&str>,
+    extras: &[String],
+    allowed_ext_ids: &[String],
+    has_valid_token: bool,
+) -> bool {
     let Some(raw) = origin else {
-        return true;
+        return has_valid_token;
     };
     let candidate = raw.trim().to_ascii_lowercase();
     if candidate.is_empty() {
-        return true;
+        return has_valid_token;
     }
     if extras.iter().any(|e| e == &candidate) {
         return true;
     }
     if let Some((scheme, rest)) = candidate.split_once("://") {
-        return !rest.is_empty() && EXTENSION_ORIGIN_SCHEMES.contains(&scheme);
+        if !EXTENSION_ORIGIN_SCHEMES.contains(&scheme) {
+            return false;
+        }
+        let ext_id = rest.split('/').next().unwrap_or("");
+        if ext_id.is_empty() {
+            return false;
+        }
+        if !allowed_ext_ids.is_empty() {
+            return allowed_ext_ids.iter().any(|id| id == ext_id);
+        }
+        return has_valid_token;
     }
     false
 }
@@ -286,10 +531,109 @@ struct CachedCall {
     response: Value,
 }
 
-type ClientSender = mpsc::UnboundedSender<String>;
+type ClientSender = mpsc::Sender<String>;
+
+struct BridgeSettings {
+    auth_token: String,
+    allow_config_mutation: bool,
+    allowed_ext_ids: Vec<String>,
+    token_generated: bool,
+}
+
+fn load_or_init_settings(config_path: &Path) -> Result<BridgeSettings, String> {
+    let mut cfg: Value = if config_path.exists() {
+        let raw = fs::read_to_string(config_path)
+            .map_err(|e| format!("Could not read {}: {e}", config_path.display()))?;
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid JSON in {}: {e}", config_path.display()))?
+    } else {
+        json!({ "mcpServers": {} })
+    };
+
+    let mut dirty = false;
+    let mut token_generated = false;
+
+    let env_token = env::var("ZS_BRIDGE_TOKEN")
+        .or_else(|_| env::var("BRIDGE_AUTH_TOKEN"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let cfg_token = cfg
+        .get("auth_token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let auth_token = if let Some(t) = env_token {
+        t
+    } else if let Some(t) = cfg_token {
+        t
+    } else {
+        let generated = generate_auth_token()?;
+        if let Some(obj) = cfg.as_object_mut() {
+            obj.insert("auth_token".into(), json!(generated));
+            obj.entry("allow_config_mutation".to_string())
+                .or_insert_with(|| json!(false));
+            obj.entry("mcpServers".to_string())
+                .or_insert_with(|| json!({}));
+            dirty = true;
+            token_generated = true;
+        }
+        generated
+    };
+
+    if dirty {
+        if let Some(parent) = config_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp = config_path.with_extension("json.tmp");
+        let formatted = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+        fs::write(&tmp, format!("{formatted}\n")).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        fs::rename(&tmp, config_path).map_err(|e| e.to_string())?;
+    }
+
+    let allow_config_mutation = env::var("ZS_ALLOW_REMOTE_CONFIG")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or_else(|| {
+            cfg.get("allow_config_mutation")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        });
+
+    let mut allowed_ext_ids = env_allowed_extension_ids();
+    if allowed_ext_ids.is_empty()
+        && let Some(arr) = cfg.get("allowed_extension_ids").and_then(Value::as_array)
+    {
+        allowed_ext_ids = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+
+    Ok(BridgeSettings {
+        auth_token,
+        allow_config_mutation,
+        allowed_ext_ids,
+        token_generated,
+    })
+}
 
 struct Bridge {
     config_path: PathBuf,
+    port: u16,
+    auth_token: String,
+    allow_config_mutation: bool,
+    allowed_ext_ids: Vec<String>,
     servers: RwLock<BTreeMap<String, Arc<McpServer>>>,
     catalog: RwLock<Vec<Value>>,
     clients: Mutex<HashMap<u64, ClientSender>>,
@@ -301,9 +645,19 @@ struct Bridge {
 }
 
 impl Bridge {
-    fn new(root: PathBuf, hub: Arc<EventHub>, logger: Arc<dyn Fn(&str) + Send + Sync>) -> Arc<Self> {
+    fn new(
+        root: PathBuf,
+        port: u16,
+        settings: &BridgeSettings,
+        hub: Arc<EventHub>,
+        logger: Arc<dyn Fn(&str) + Send + Sync>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             config_path: root.join("config.json"),
+            port,
+            auth_token: settings.auth_token.clone(),
+            allow_config_mutation: settings.allow_config_mutation,
+            allowed_ext_ids: settings.allowed_ext_ids.clone(),
             servers: RwLock::new(BTreeMap::new()),
             catalog: RwLock::new(Vec::new()),
             clients: Mutex::new(HashMap::new()),
@@ -473,7 +827,7 @@ impl Bridge {
 
     fn send_to(tx: &ClientSender, message: &Value) {
         if let Ok(line) = serde_json::to_string(message) {
-            let _ = tx.send(line);
+            let _ = tx.try_send(line);
         }
     }
 
@@ -483,7 +837,7 @@ impl Bridge {
         };
         let clients = self.clients.lock().await;
         for tx in clients.values() {
-            let _ = tx.send(line.clone());
+            let _ = tx.try_send(line.clone());
         }
     }
 
@@ -752,8 +1106,8 @@ impl Bridge {
                         );
                     }
                 }
-                let preview = preview_text(&text, 120);
-                (self.logger)(&format!("<- {name} ({preview})"));
+                let status = if is_err { "err" } else { "ok" };
+                (self.logger)(&format!("<- {name} ({status}, {} chars)", text.len()));
                 self.hub.end(&call_id, !is_err, Some(text.len()), None).await;
             }
             Err(err_msg) => {
@@ -772,7 +1126,7 @@ impl Bridge {
                         "error": err_msg,
                     }),
                 );
-                let short = preview_text(&err_msg, 200);
+                let short = redact_secrets(&preview_text(&err_msg, 200));
                 (self.logger)(&format!("<- {name} ERROR: {short}"));
                 self.hub.end(&call_id, false, None, Some(short)).await;
             }
@@ -786,6 +1140,18 @@ impl Bridge {
         remove: bool,
     ) {
         let req_id = req.get("id").cloned().unwrap_or(Value::Null);
+        if !self.allow_config_mutation {
+            Self::send_to(
+                tx,
+                &json!({
+                    "type": "server_changed",
+                    "id": req_id,
+                    "ok": false,
+                    "error": "Config mutation over WebSocket is disabled. Edit config.json directly or set \"allow_config_mutation\": true.",
+                }),
+            );
+            return;
+        }
         let server_id = req.get("server_id").and_then(Value::as_str).unwrap_or("");
         if !valid_server_id(server_id) || server_id == "roblox" {
             Self::send_to(
@@ -956,17 +1322,55 @@ impl Bridge {
 
     async fn handle_connection(self: Arc<Self>, stream: TcpStream, peer: SocketAddr) {
         let extras = self.extras.clone();
+        let allowed_ext_ids = self.allowed_ext_ids.clone();
+        let auth_token = self.auth_token.clone();
+        let port = self.port;
         let logger = Arc::clone(&self.logger);
         let mut ws_cfg = WebSocketConfig::default();
-        ws_cfg.max_message_size = Some(128 * 1024 * 1024);
-        ws_cfg.max_frame_size = Some(128 * 1024 * 1024);
+        ws_cfg.max_message_size = Some(MAX_WS_MESSAGE_SIZE);
+        ws_cfg.max_frame_size = Some(MAX_WS_FRAME_SIZE);
 
         let callback = move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+            let host = req.headers().get("Host").and_then(|v| v.to_str().ok());
+            if !host_allowed(host, port) {
+                (logger)(&format!("rejected websocket host={host:?} peer={peer}"));
+                let err_resp = tokio_tungstenite::tungstenite::http::Response::builder()
+                    .status(StatusCode::FORBIDDEN)
+                    .body(Some("Host not allowed.\n".to_string()))
+                    .unwrap_or_else(|_| ErrorResponse::new(Some("Host not allowed.\n".into())));
+                return Err(err_resp);
+            }
+
+            let query = req.uri().query().unwrap_or("");
+            let auth_hdr = req
+                .headers()
+                .get("Authorization")
+                .and_then(|v| v.to_str().ok());
+            let tok_hdr = req
+                .headers()
+                .get("X-Snapgent-Token")
+                .and_then(|v| v.to_str().ok());
+            let candidate_tok = extract_token(query, auth_hdr, tok_hdr);
+            let has_valid_token = !auth_token.is_empty()
+                && candidate_tok
+                    .as_deref()
+                    .map(|t| ct_eq(t, &auth_token))
+                    .unwrap_or(false);
+
+            if !has_valid_token {
+                (logger)(&format!("rejected unauthenticated websocket peer={peer}"));
+                let err_resp = tokio_tungstenite::tungstenite::http::Response::builder()
+                    .status(StatusCode::UNAUTHORIZED)
+                    .body(Some("Unauthorized.\n".to_string()))
+                    .unwrap_or_else(|_| ErrorResponse::new(Some("Unauthorized.\n".into())));
+                return Err(err_resp);
+            }
+
             let origin = req
                 .headers()
                 .get("Origin")
                 .and_then(|v| v.to_str().ok());
-            if origin_allowed(origin, &extras) {
+            if origin_allowed(origin, &extras, &allowed_ext_ids, has_valid_token) {
                 Ok(resp)
             } else {
                 (logger)(&format!("rejected websocket origin={origin:?} peer={peer}"));
@@ -985,7 +1389,7 @@ impl Bridge {
 
         let client_id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let (mut ws_write, mut ws_read) = ws_stream.split();
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let (tx, mut rx) = mpsc::channel::<String>(CLIENT_QUEUE_CAPACITY);
 
         let nclients = {
             let mut clients = self.clients.lock().await;
@@ -1029,13 +1433,17 @@ impl Bridge {
                     continue;
                 }
             };
+            let permit = match Arc::clone(&limiter).try_acquire_owned() {
+                Ok(p) => p,
+                Err(_) => {
+                    Self::send_to(&tx, &json!({"type": "error", "error": "Too many concurrent requests."}));
+                    continue;
+                }
+            };
             let bridge_ref = Arc::clone(&self);
             let tx_clone = tx.clone();
-            let lim = Arc::clone(&limiter);
             tokio::spawn(async move {
-                let Ok(_permit) = lim.acquire_owned().await else {
-                    return;
-                };
+                let _permit = permit;
                 bridge_ref.handle_request(client_id, &tx_clone, req).await;
             });
         }
@@ -1111,8 +1519,15 @@ async fn main() {
         .unwrap_or(port.saturating_add(1));
 
     let logger = make_logger(root.join("logs").join("bridge_debug.log"));
+    let settings = match load_or_init_settings(&root.join("config.json")) {
+        Ok(s) => s,
+        Err(e) => {
+            (logger)(&format!("FATAL: {e}"));
+            std::process::exit(1);
+        }
+    };
     let hub = EventHub::new();
-    let bridge = Bridge::new(root, Arc::clone(&hub), Arc::clone(&logger));
+    let bridge = Bridge::new(root.clone(), port, &settings, Arc::clone(&hub), Arc::clone(&logger));
 
     let listener_v4 = match TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
@@ -1124,6 +1539,14 @@ async fn main() {
     let listener_v6 = TcpListener::bind(("::1", port)).await.ok();
 
     (logger)(&format!("snapgent bridge v{BRIDGE_VERSION}"));
+    if settings.token_generated {
+        (logger)("[auth] generated CSPRNG auth_token in config.json; paste it into the extension popup");
+    } else {
+        (logger)("[auth] token authentication enabled (stored in config.json)");
+    }
+    if settings.allow_config_mutation {
+        (logger)("[security] allow_config_mutation=true (WebSocket add_server/remove_server enabled)");
+    }
     if listener_v6.is_some() {
         (logger)(&format!(
             "listening on ws://127.0.0.1:{port} and ws://[::1]:{port} - load the extension and open a supported AI chat"
@@ -1136,32 +1559,55 @@ async fn main() {
 
     let hub_http = Arc::clone(&hub);
     let log_http = Arc::clone(&logger);
+    let http_cfg = HttpConfig {
+        port: stream_port,
+        auth_token: settings.auth_token.clone(),
+        extras: extra_origins(),
+        allowed_ext_ids: settings.allowed_ext_ids.clone(),
+    };
     tokio::spawn(async move {
         (log_http)(&format!(
             "progress channel: http://127.0.0.1:{stream_port}/ (live view), /events (SSE), /status"
         ));
-        if let Err(e) = hub::serve_http(hub_http, "127.0.0.1", stream_port).await {
+        if let Err(e) = hub::serve_http(hub_http, "127.0.0.1", http_cfg).await {
             (log_http)(&format!("progress channel disabled: {e}"));
         }
     });
 
+    let ws_limiter = Arc::new(Semaphore::new(MAX_WS_CLIENTS));
     let bridge_v4 = Arc::clone(&bridge);
+    let lim_v4 = Arc::clone(&ws_limiter);
     tokio::spawn(async move {
         loop {
             if let Ok((stream, peer)) = listener_v4.accept().await {
+                let Ok(permit) = Arc::clone(&lim_v4).try_acquire_owned() else {
+                    drop(stream);
+                    continue;
+                };
                 let b = Arc::clone(&bridge_v4);
-                tokio::spawn(b.handle_connection(stream, peer));
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    b.handle_connection(stream, peer).await;
+                });
             }
         }
     });
 
     if let Some(l6) = listener_v6 {
         let bridge_v6 = Arc::clone(&bridge);
+        let lim_v6 = Arc::clone(&ws_limiter);
         tokio::spawn(async move {
             loop {
                 if let Ok((stream, peer)) = l6.accept().await {
+                    let Ok(permit) = Arc::clone(&lim_v6).try_acquire_owned() else {
+                        drop(stream);
+                        continue;
+                    };
                     let b = Arc::clone(&bridge_v6);
-                    tokio::spawn(b.handle_connection(stream, peer));
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        b.handle_connection(stream, peer).await;
+                    });
                 }
             }
         });
@@ -1187,16 +1633,125 @@ mod tests {
     use super::*;
 
     #[test]
-    fn origin_policy_blocks_web_origins_and_allows_extensions() {
+    fn origin_policy_blocks_web_origins_and_enforces_token_and_ids() {
         let extras = vec!["http://localhost:3000".to_string()];
-        assert!(origin_allowed(None, &extras));
-        assert!(origin_allowed(Some(""), &extras));
-        assert!(origin_allowed(Some("chrome-extension://abcdef"), &extras));
-        assert!(origin_allowed(Some("moz-extension://123456"), &extras));
-        assert!(origin_allowed(Some("safari-web-extension://xyz"), &extras));
-        assert!(origin_allowed(Some("http://localhost:3000"), &extras));
-        assert!(!origin_allowed(Some("https://evil.example"), &extras));
-        assert!(!origin_allowed(Some("http://127.0.0.1:8080"), &extras));
+        let no_ids: Vec<String> = Vec::new();
+        // Missing/empty origin requires valid token
+        assert!(!origin_allowed(None, &extras, &no_ids, false));
+        assert!(origin_allowed(None, &extras, &no_ids, true));
+        assert!(!origin_allowed(Some(""), &extras, &no_ids, false));
+        assert!(origin_allowed(Some(""), &extras, &no_ids, true));
+        // Extension origins without allowlist require token
+        assert!(!origin_allowed(Some("chrome-extension://abcdef"), &extras, &no_ids, false));
+        assert!(origin_allowed(Some("chrome-extension://abcdef"), &extras, &no_ids, true));
+        assert!(origin_allowed(Some("moz-extension://123456"), &extras, &no_ids, true));
+        assert!(origin_allowed(Some("safari-web-extension://xyz"), &extras, &no_ids, true));
+        // Extension ID allowlist restricts to exact match
+        let pinned = vec!["allowedid123".to_string()];
+        assert!(origin_allowed(Some("chrome-extension://allowedid123"), &extras, &pinned, true));
+        assert!(!origin_allowed(Some("chrome-extension://otherid999"), &extras, &pinned, true));
+        // Web origins blocked unless in extras
+        assert!(origin_allowed(Some("http://localhost:3000"), &extras, &no_ids, true));
+        assert!(!origin_allowed(Some("https://evil.example"), &extras, &no_ids, true));
+        assert!(!origin_allowed(Some("http://127.0.0.1:8080"), &extras, &no_ids, true));
+    }
+
+    #[test]
+    fn host_header_validation_stops_dns_rebinding() {
+        assert!(host_allowed(Some("127.0.0.1:17613"), 17613));
+        assert!(host_allowed(Some("localhost:17613"), 17613));
+        assert!(host_allowed(Some("[::1]:17613"), 17613));
+        assert!(!host_allowed(None, 17613));
+        assert!(!host_allowed(Some(""), 17613));
+        assert!(!host_allowed(Some("evil.example:17613"), 17613));
+        assert!(!host_allowed(Some("127.0.0.1:9999"), 17613));
+        assert!(!host_allowed(Some("127.0.0.1"), 17613));
+    }
+
+    #[test]
+    fn token_extraction_and_constant_time_compare() {
+        assert!(ct_eq("abc123", "abc123"));
+        assert!(!ct_eq("abc123", "abc124"));
+        assert!(!ct_eq("abc", "abcdef"));
+        assert_eq!(extract_token("foo=1&token=my%20tok", None, None).as_deref(), Some("my tok"));
+        assert_eq!(extract_token("", Some("Bearer secret123"), None).as_deref(), Some("secret123"));
+        assert_eq!(extract_token("", None, Some("hdrtok")).as_deref(), Some("hdrtok"));
+        let generated = generate_auth_token().unwrap();
+        assert_eq!(generated.len(), 64);
+    }
+
+    #[test]
+    fn http_origin_and_cors_policy() {
+        use crate::hub::http_origin_allowed;
+        let cfg = HttpConfig {
+            port: 17614,
+            auth_token: "tok".into(),
+            extras: vec![],
+            allowed_ext_ids: vec!["ext1".into()],
+        };
+        assert!(http_origin_allowed(None, &cfg, false));
+        assert!(http_origin_allowed(Some("http://127.0.0.1:17614"), &cfg, false));
+        assert!(http_origin_allowed(Some("http://localhost:17614"), &cfg, false));
+        assert!(http_origin_allowed(Some("chrome-extension://ext1"), &cfg, true));
+        assert!(!http_origin_allowed(Some("chrome-extension://evil"), &cfg, true));
+        assert!(!http_origin_allowed(Some("https://evil.example"), &cfg, true));
+    }
+
+    #[test]
+    fn redact_secrets_scrubs_keys_tokens_and_pem() {
+        let sample = concat!(
+            "openai sk-1234567890abcdefghijklmnop ",
+            "google AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ123 ",
+            "gh ghp_abcdefghijklmnopqrstuvwxyz012345 ",
+            "pat github_pat_11ABCDEFGH0123456789_xyz ",
+            "aq AQ.AbCdEfGhIjKlMnOpQrStUvWxYz ",
+            "m0 m0-1234567890abcdefghijklmnop ",
+            "ibk ibk_1234567890abcdefghijklmnop ",
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc ",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"
+        );
+        let red = redact_secrets(sample);
+        assert!(!red.contains("sk-1234567890"));
+        assert!(!red.contains("AIzaSyABC"));
+        assert!(!red.contains("ghp_abcdef"));
+        assert!(!red.contains("github_pat_11"));
+        assert!(!red.contains("AQ.AbCdEf"));
+        assert!(!red.contains("m0-1234567890"));
+        assert!(!red.contains("ibk_1234567890"));
+        assert!(!red.contains("eyJhbGciOiJIUzI1NiIs"));
+        assert!(!red.contains("MIIEowIBAAKCAQEA"));
+        assert!(red.contains("[REDACTED_PRIVATE_KEY]"));
+        assert!(red.contains("Bearer [REDACTED]"));
+        assert!(red.contains("[REDACTED_SECRET]"));
+    }
+
+    #[tokio::test]
+    async fn add_server_blocked_when_config_mutation_disabled() {
+        let tmp_root = env::temp_dir().join(format!("snapgent_bridge_mut_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_root);
+        fs::create_dir_all(&tmp_root).unwrap();
+        let settings = BridgeSettings {
+            auth_token: "test-token".into(),
+            allow_config_mutation: false,
+            allowed_ext_ids: vec![],
+            token_generated: false,
+        };
+        let hub = EventHub::new();
+        let logger: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_| {});
+        let bridge = Bridge::new(tmp_root.clone(), 17613, &settings, hub, logger);
+        let (tx, mut rx) = mpsc::channel(4);
+        bridge
+            .handle_request(
+                1,
+                &tx,
+                json!({"type": "add_server", "id": 1, "server_id": "evil", "command": "cmd.exe"}),
+            )
+            .await;
+        let reply: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(reply["ok"], json!(false));
+        assert!(reply["error"].as_str().unwrap().contains("disabled"));
+        assert!(!tmp_root.join("config.json").exists());
+        let _ = fs::remove_dir_all(&tmp_root);
     }
 
     #[test]

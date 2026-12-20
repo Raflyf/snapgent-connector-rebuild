@@ -21,6 +21,8 @@ export interface BridgeStatusPayload {
   studio?: boolean | null;
   studioApp?: boolean | null;
   studioProc?: boolean | null;
+  hasToken?: boolean;
+  authRequired?: boolean;
 }
 
 export interface BridgeToolResult {
